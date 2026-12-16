@@ -143,7 +143,7 @@ ps` and the last 200 log lines of each service are printed, a step fails the job
 admin password) appears in those logs (it prints only the key name), and `reset --yes` removes containers and volumes.
 No layer cache is used (plain `compose build`; no registry, no `docker login`, nothing is pushed) to keep the job simple;
 the measured duration is recorded in `docs/PROJECT_PROGRESS.md`. A one-off informational step records the exit code of the
-API image started without configuration on native Linux (it must be non-zero; Docker Desktop showed 139).
+API image started without configuration on native Linux (non-zero; 139 on both Docker Desktop and GitHub ubuntu-latest, shown as a notice annotation).
 **No Playwright report or test results are uploaded for this project** (form fills and screenshots could show the admin
 passwords; traces are off); on failure only a text file with the container state and the service logs is kept (3 days).
 
