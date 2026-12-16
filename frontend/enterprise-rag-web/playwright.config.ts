@@ -16,6 +16,8 @@ const prodBaseURL = `http://localhost:${process.env['E2E_PROD_PORT'] || 4300}`;
 
 export default defineConfig({
   testDir: 'e2e',
+  // The deployed-stack smoke test has its own config/project (playwright.deployed.config.ts, `npm run e2e:deployed`).
+  testIgnore: 'deployed-smoke.spec.ts',
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: false,
   forbidOnly: ci,

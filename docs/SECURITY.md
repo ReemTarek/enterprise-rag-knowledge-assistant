@@ -110,6 +110,30 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   stale `If-Match` is a 412 even when the body changes nothing. Only a failed client precondition is a 412: losing a
   race on an endpoint without `If-Match` (e.g. two concurrent membership changes) is a 409.
 
+## Deployment hardening (Compose `deploy` profile)
+
+Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
+- Only `web` (nginx) publishes a port, on `127.0.0.1` by default (`BIND_ADDRESS`). `api`, `worker`, `migrate` and
+  `db` publish nothing; `db`, `migrate`, `api` and `worker` share an `internal` network without outside routes, and only
+  `web` + `api` share the `frontend` network. Swagger is off in Production and nginx answers 404 for `/swagger*` and every
+  `/health/*` other than `live`/`ready`.
+- **Why trusting the Docker private ranges for `ForwardedHeaders` is safe here:** `ForwardedHeaders__KnownNetworks__0..2`
+  = `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16` cover whatever subnet Docker assigns to the Compose networks. The
+  API is unpublished, so its only possible peers are containers of this project, and the only one that serves outside
+  clients is nginx, which REPLACES `X-Forwarded-For` with the address it received the connection from. A client
+  therefore cannot inject a forwarded address (verified in Task 1: 12 logins with 12 spoofed `X-Forwarded-For` values
+  hit 10x401 then 429). Publishing the API port, or putting another proxy in front of nginx without `real_ip`
+  handling, breaks this assumption (see INFRASTRUCTURE "Not covered").
+- Containers run as non-root (api/worker/migrate uid 1654, web 101, SQL Server `mssql` 10001), with `cap_drop: [ALL]`
+  (SQL Server keeps only `NET_BIND_SERVICE`, required to exec its binary), `no-new-privileges`, read-only root file
+  systems (all except SQL Server) with tmpfs for scratch paths, `pids_limit` and memory limits.
+- Secrets come only from the git-ignored `.env` (generated with a CSPRNG by `scripts/deploy-local.mjs`, never printed);
+  committed files contain variable references only; images contain no credentials; container logs were checked to
+  contain none of the generated values. Secrets are environment variables, so `docker inspect` shows them to anyone
+  with Docker access (equivalent to host root).
+- Production rate limits and lockout apply (`RateLimit__*` is not set). No TLS/HSTS in this profile: a TLS proxy in front
+  is required before exposing it beyond loopback.
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments

@@ -34,6 +34,10 @@ ENV ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_gcServer=0 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 COPY --from=build /app/publish .
+# Document store mount point owned by the app user (see the API Dockerfile; both images use uid 1654).
+RUN mkdir -p /var/lib/enterprise-rag/documents \
+ && chown "$APP_UID:$APP_UID" /var/lib/enterprise-rag/documents \
+ && chmod 0750 /var/lib/enterprise-rag/documents
 USER $APP_UID
 # No port and no HEALTHCHECK: the worker exposes no endpoint. Compose uses restart policy; liveness probes can be added with the real job loop.
 ENTRYPOINT ["dotnet", "EnterpriseRag.Worker.dll"]

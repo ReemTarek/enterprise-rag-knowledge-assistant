@@ -9,5 +9,5 @@
     "isolatedModules": true,
     "experimentalDecorators": false
   },
-  "include": ["./**/*.ts", "../playwright.config.ts"]
+  "include": ["./**/*.ts", "../playwright.config.ts", "../playwright.deployed.config.ts"]
 }

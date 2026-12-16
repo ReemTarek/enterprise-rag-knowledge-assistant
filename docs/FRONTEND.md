@@ -163,16 +163,16 @@ server with the same-origin proxy. Nothing is mocked for the main flows; test da
 
 1. `npm run e2e:stack` - `scripts/e2e-stack.mjs` (Node, no dependencies, Windows and Linux): if nothing listens on
    `127.0.0.1:1433` it runs `docker compose up -d sqlserver` (only in that case, when the repo-root `.env` is
-   missing, it creates one with a random `MSSQL_SA_PASSWORD` - delete it after `docker compose down -v`; if a SQL Server
+   missing, it creates one with a random `MSSQL_SA_PASSWORD` - delete it after `docker compose --profile dev down -v`; if a SQL Server
    already runs and neither `.env` nor `Database__ConnectionString` gives its credentials, the script stops and says how
    to provide them) and waits for `healthy`; runs
    `dotnet tool restore`, `dotnet restore` (API project) and `dotnet ef database update` (Release) against a dedicated
    database **`EnterpriseRagE2e`** (so your `EnterpriseRag` dev data is never touched); generates a JWT signing key and the E2E admin credentials;
    builds and starts the API (`dotnet run -c Release --no-launch-profile` in `src/EnterpriseRag.API`,
    `http://127.0.0.1:5180`, seed admin = the E2E admin); waits for `/health/ready` and prints `stack ready`. Ctrl+C stops
-   the API (the SQL container keeps running). Options: `--down` (also `docker compose down` on exit, volume kept),
-   `--fresh` (first `docker compose down -v`: **deletes the SQL data volume, including the dev database**, and new
-   credentials), `--ci` (no Docker; SQL must be reachable; `Database__ConnectionString` from the environment).
+   the API (the SQL container keeps running). Options: `--down` (also `docker compose --profile dev down` on exit, volume kept),
+   `--fresh` (first `docker compose --profile dev down -v`: **deletes the dev SQL data volume, including the dev
+   database**, and new credentials; the `deploy` profile stack and its volumes are not touched), `--ci` (no Docker; SQL must be reachable; `Database__ConnectionString` from the environment).
 2. `npm run e2e` - Playwright starts `npm start` itself (or reuses a running dev server locally), then runs every spec.
    One file: `npm run e2e -- e2e/smoke.spec.ts`; one test: `npm run e2e -- -g "AdminStorageState"`.
 
@@ -264,6 +264,32 @@ no dev-server reuse - stop your own `npm start`). If it passes on Windows but fa
 dependencies), install the .NET SDK from `global.json` inside it, export `E2E_SQL_HOST=host.docker.internal` and
 `Database__ConnectionString` for `host.docker.internal,1433` / `EnterpriseRagE2e` (SA password from `.env`), run
 `node scripts/e2e-stack.mjs --ci &` and `CI=true npm run e2e`.
+
+### Deployed-stack smoke test (project `deployed`)
+
+`e2e/deployed-smoke.spec.ts` runs against the Compose **deploy** stack (nginx `web` container -> API -> SQL Server,
+`docs/INFRASTRUCTURE.md` "Deployment") through its single published origin, with **production** settings (rate limits
+10 logins/min per client IP, lockout after 5 failures, strict CSP from nginx). It has its own config
+`playwright.deployed.config.ts` (project `deployed`, 1 worker, **no retries**, no `webServer`, no global setup;
+reports in `playwright-report-deployed/`, `test-results-deployed/`, both git-ignored) and is excluded from
+`npm run e2e` (`testIgnore` in `playwright.config.ts`).
+
+- Run: `node scripts/deploy-local.mjs up`, then `node scripts/deploy-local.mjs smoke` (from the repo root; reads
+  `.env`, passes `E2E_BASE_URL=http://localhost:${WEB_PORT}`, `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` =
+  `SEED_ADMIN_PASSWORD` without printing it, runs `npm run e2e:deployed`, propagates the exit code). Directly:
+  `npm run e2e:deployed` with those variables set (default URL `http://localhost:8080`).
+- Covers: anonymous `/` -> `/login` with CSP (parsed and compared directive by directive), `nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and no `securitypolicyviolation` events in any flow;
+  `/swagger`, `/swagger/index.html`, `/health`, `/health/foo` 404, `/health/live` and `/health/ready` 200, anonymous
+  `/api/me` 401; seeded-admin sign-in -> forced `/change-password` -> home; create a knowledge base through the UI,
+  see it in the list, sign out; a second browser context signs in with the new password and opens the knowledge base.
+- **It changes the seeded admin password, once per stack lifetime.** The generated password is kept only in the
+  Playwright process and in the git-ignored `e2e/.auth/deployed-admin.json` (bound to URL + email), never in `.env`
+  and never printed. Later runs sign in with it (no forced change); after `deploy-local.mjs reset --yes` it is rejected
+  once (401) and the seed flow runs again. If the file is lost after the change, set `E2E_ADMIN_NEW_PASSWORD` or reset
+  the stack. Each run leaves one knowledge base (`0 Deployed smoke <n>`, newest sorts first).
+- **Login budget** (production limit 10/min): first run 3 (seed sign-in, password change, second-context sign-in),
+  later runs 2, first run after a reset 4. Three consecutive runs stay under the limit.
 
 ## Bundle and budget
 Phase 3 Task 1 (self-hosted fonts): initial 555.54 kB raw / 133.71 kB transfer (main 541.09 kB + styles 14.45 kB; before:

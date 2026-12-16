@@ -2,8 +2,11 @@
 
 ## Local environment (Docker Compose)
 
-Compose currently runs a single service, `sqlserver` (SQL Server 2022, pinned tag
-`2022-CU14-ubuntu-22.04`). No other services belong in Compose yet.
+`docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the service
+`sqlserver` (SQL Server 2022, pinned tag `2022-CU14-ubuntu-22.04`) published on `127.0.0.1:1433` for the API/E2E
+running on the host, and **`deploy`** = the whole application (see "Deployment" below). Naming `sqlserver` on the
+command line activates its profile, so the dev command is unchanged; a profile-less `docker compose down` touches
+nothing, use `--profile dev`.
 
 Setup:
 
@@ -16,8 +19,8 @@ docker compose ps           # wait for STATUS "healthy"
 `.env` is git-ignored; only `.env.example` (placeholder value) is committed.
 
 - Port: `127.0.0.1:1433` only (loopback; not exposed to the network).
-- Volume: named volume `sqlserver-data` mounted at `/var/opt/mssql`. `docker compose down`
-  keeps it; `docker compose down -v` deletes the data.
+- Volume: named volume `sqlserver-data` mounted at `/var/opt/mssql`. `docker compose --profile dev down`
+  keeps it; `docker compose --profile dev down -v` deletes the dev data (the deploy volumes are not touched).
 - Healthcheck: `sqlcmd` (`/opt/mssql-tools18`, `-C` trusts the dev certificate) runs `SELECT 1`.
 
 ### Connection string
@@ -93,7 +96,7 @@ dotnet user-secrets set "Seed:AdminPassword" "<strong password>" --project src/E
   share one origin (`proxy.conf.json`), or CORS with credentials for an explicit origin list must be added
   deliberately (and the cookie's SameSite reviewed).
 
-Teardown: `docker compose down -v` (deletes data).
+Teardown: `docker compose --profile dev down -v` (deletes the dev data).
 
 ### Ollama
 
@@ -161,7 +164,7 @@ Start order: (1) Compose SQL and migrations (above), (2) the API, (3) `npm start
 4. Cookie note: the refresh cookie is `Secure`. Browsers accept and send `Secure` cookies on `http://localhost`, so the
    dev setup works; curl over http does not resend it automatically, pass `-H "Cookie: refresh_token=..."` manually to
    `/api/auth/*`.
-5. Stop both processes; `docker compose down -v` deletes the database; delete the throwaway `.env`.
+5. Stop both processes; `docker compose --profile dev down -v` deletes the database; delete the throwaway `.env`.
 
 Verified on 2026-11-23 with curl through the proxy (see `docs/PROJECT_PROGRESS.md`).
 
@@ -173,6 +176,140 @@ never appended), `X-Real-IP` and `X-Forwarded-Proto`. The API ignores these unle
 private ranges `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. Without it every client shares one per-IP rate-limit
 bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11).
 
-## Later
+## Deployment (Docker Compose, single machine)
 
-The API Docker image and its Compose service arrive in Phase 11.
+The Compose profile `deploy` runs the current application on one machine: SQL Server, a one-shot migration job, the
+API, the Worker and the web UI (nginx serving the Angular build and proxying `/api` and `/health` on the same origin,
+so there is no CORS and the `SameSite=Strict` refresh cookie works). Images: `deploy/migrate/Dockerfile`,
+`src/EnterpriseRag.API/Dockerfile`, `src/EnterpriseRag.Worker/Dockerfile`, `frontend/enterprise-rag-web/Dockerfile`.
+
+### Commands
+
+Prerequisites: Docker Desktop (Windows/macOS) or Docker Engine with the Compose v2 plugin (Linux), and Node (any
+supported version) for the helper. From the repository root (PowerShell, cmd or bash; same commands):
+
+```bash
+node scripts/deploy-local.mjs up          # creates .env if needed, builds, starts, waits until ready, prints the URL
+node scripts/deploy-local.mjs status      # containers + health
+node scripts/deploy-local.mjs logs api    # last 200 lines (db, migrate, api, worker, web; all without a name)
+node scripts/deploy-local.mjs smoke       # deployed smoke test (Playwright, needs `npm ci` in the frontend once)
+node scripts/deploy-local.mjs down        # stop + remove containers, KEEP data
+node scripts/deploy-local.mjs reset --yes # stop + DELETE the deploy data (database, documents)
+node scripts/deploy-local.mjs up --no-build   # restart from the existing images
+```
+
+Without the helper: create `.env` (`node scripts/deploy-local.mjs env`, or copy `.env.example` and replace every
+`CHANGE_ME`), then `docker compose --profile deploy up -d --build` (add `--wait` to block until healthy), stop with
+`docker compose --profile deploy down`, wipe with `docker compose --profile deploy down -v`.
+
+Open `http://localhost:8080` (`WEB_PORT`). Sign in as `SEED_ADMIN_EMAIL` (default `admin@local.test`) with
+`SEED_ADMIN_PASSWORD` from `.env`; the first sign-in forces a password change, after which the `.env` value no longer
+works (it is only used to seed an EMPTY database). The helper prints the email and where the password is, never the
+password.
+
+Measured on the development machine (Windows 11, Docker Desktop 29.9, 24 CPUs/8 GB for Docker, 2026-12-16): `up` from
+empty volumes with cached images 16-17 s; with `--build` and cached layers (only the web image rebuilt) 73 s; `down`
++ `up --no-build` with data 19 s. A cold first build is several minutes (Task 1: api 1m51s, worker 1m11s, migrate
+5m20s incl. base-image pulls, web 1m04s); the helper's readiness wait is bounded at 10 minutes after `compose up`.
+
+### `.env` (git-ignored; `.env.example` documents every key)
+
+`node scripts/deploy-local.mjs env` creates `.env` with CSPRNG values, or appends only the keys that are missing (an
+existing value is never changed or reordered), with mode 600 where the OS supports it, and validates it (also before
+every `up`). Generated passwords use letters, digits, `-` and `_` only (safe in the connection string, in Compose
+interpolation and in shells) and always contain upper, lower, digit and symbol.
+
+| Variable | Default / generated | Used as |
+|---|---|---|
+| `MSSQL_SA_PASSWORD` | generated, 28 chars | `db` SA password and `Database__ConnectionString` (`Server=db,1433;Database=EnterpriseRag;User Id=sa;...;TrustServerCertificate=True;Encrypt=True`); shared with the dev profile. Fixed when the volume is created |
+| `JWT_SIGNING_KEY` | generated, 48 random bytes base64url | `Jwt__SigningKey` (>= 32 bytes) |
+| `JWT_ISSUER`, `JWT_AUDIENCE` | `EnterpriseRag` | `Jwt__Issuer`, `Jwt__Audience` |
+| `SEED_ADMIN_EMAIL` | `admin@local.test` | `Seed__AdminEmail` |
+| `SEED_ADMIN_PASSWORD` | generated, 24 chars | `Seed__AdminPassword` (only used while the database has no users) |
+| `BIND_ADDRESS` | `127.0.0.1` | host address of the web port. `0.0.0.0` exposes plain HTTP to the network: only behind a TLS proxy |
+| `WEB_PORT` | `8080` | host port of the web UI |
+| `API_UPSTREAM` | `http://api:8080` | nginx proxy target |
+| `APP_VERSION`, `GIT_REVISION` | `0.0.0-local`, current commit (helper) | OCI image labels |
+
+Fixed in `docker-compose.yml` (not secrets): `ASPNETCORE_ENVIRONMENT=Production`, `ForwardedHeaders__Enabled=true` with
+`__KnownNetworks__0..2` = `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. `RateLimit__*` is deliberately not set
+(production defaults 10/30 per minute). Placeholders for later phases are commented in `.env.example`
+(`Storage__*` for Phase 3, `Ai__Ollama__BaseUrl=http://host.docker.internal:11434`).
+
+Only `MSSQL_SA_PASSWORD` uses Compose's `${VAR:?message}`: Compose interpolates the whole file for every command, so
+`:?` on deploy-only values would break `docker compose up -d sqlserver` for a dev `.env` that holds only the SA
+password. A missing/short `JWT_SIGNING_KEY` or missing `SEED_ADMIN_PASSWORD` (empty database) stops the API at startup
+with its validation message (`docker compose --profile deploy logs api`), and the helper validates `.env` before `up`.
+
+### Services
+
+| Service | Image | Network(s) | Published | Health check | Restart |
+|---|---|---|---|---|---|
+| `db` | `mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04` | backend | none | `sqlcmd SELECT 1` | unless-stopped |
+| `migrate` | `enterprise-rag-migrate:local` (EF bundle) | backend | none | - (one-shot, must exit 0) | no |
+| `api` | `enterprise-rag-api:local` | backend, frontend | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
+| `worker` | `enterprise-rag-worker:local` | backend | none | none (see below) | unless-stopped |
+| `web` | `enterprise-rag-web:local` (nginx-unprivileged) | frontend | `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}->8080` | busybox `wget` `/health/ready` through nginx | unless-stopped |
+
+Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` and `worker` -> `api` healthy ->
+`web`. A failed migration stops the start (`compose up` fails, the helper points to `logs migrate`). Migrations are
+idempotent (second run: "No migrations were applied. The database is already up to date.").
+
+Health checks:
+- `api`: the image has no curl/wget (deliberately), but bash is present, so the check opens `/dev/tcp/127.0.0.1/8080`,
+  sends `GET /health/ready` and requires `200` in the status line (200 only when SQL answers). Interval 15 s, start
+  period 90 s with 3 s probes during it, 4 retries.
+- `web`: `wget` from busybox against `http://127.0.0.1:8080/health/ready` exercises nginx, the proxy, the API and the
+  database in one probe (the user-facing health).
+- `worker`: none yet. It has no endpoint and no job loop; its only process is PID 1, so a probe could only restate
+  "the container runs" (if the process dies the container exits and the restart policy restarts it). A heartbeat-based
+  check arrives with the document-processing loop.
+- `db`: `sqlcmd SELECT 1` (as in dev).
+
+Networks: `backend` is `internal: true` (no route to the outside world; verified: the worker gets "Network is
+unreachable" for an internet address, the web container cannot resolve `db`); `frontend` connects only `web` and
+`api`. A worker that later needs host Ollama gets an egress network then.
+
+Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
+`/var/lib/enterprise-rag/documents` in `api` and `worker`, for Phase 3 local storage). The API and Worker images create
+that directory owned by uid 1654 (mode 750), and Docker copies the ownership into a new, empty named volume on first
+mount, so the non-root apps can write to it despite `read_only: true` (verified in both containers). Dev data lives in
+the separate `sqlserver-data` volume. `down` keeps volumes; `reset --yes` / `down -v` deletes only the deploy volumes.
+
+### Hardening (verified with `docker inspect` / `docker exec id`)
+
+| Control | db | migrate | api | worker | web |
+|---|---|---|---|---|---|
+| User | `mssql` (10001) | 1654 | 1654 | 1654 | 101 |
+| Read-only root fs | no (SQL Server writes outside its data dir) | yes | yes | yes | yes |
+| tmpfs | - | `/tmp` | `/tmp` | `/tmp` | `/tmp`, `/var/cache/nginx` and `/etc/nginx/conf.d` (`uid=101,gid=101`) |
+| `cap_drop: [ALL]` | yes, + `NET_BIND_SERVICE` (see below) | yes | yes | yes | yes |
+| `no-new-privileges` | yes | yes | yes | yes | yes |
+| `pids_limit` / memory | - / - | 256 / 512m | 512 / 1g | 256 / 512m | 128 / 256m |
+| Host port | none | none | none | none | loopback 8080 only |
+
+`/opt/mssql/bin/sqlservr` carries the file capability `cap_net_bind_service=ep`; with an empty bounding set the kernel
+refuses to exec it ("Operation not permitted", container restart loop), so `db` keeps exactly that capability. tmpfs
+mounts use Docker's defaults (`rw,nosuid,nodev,noexec`). No secret is in an image layer (`docker history`), in the
+committed files or in the container logs (checked by searching for the generated values). Secrets are passed as
+environment variables, so anyone with access to the Docker daemon can read them with `docker inspect`; Docker access
+equals root on the host anyway.
+
+### Not covered (yet)
+
+- **TLS / HSTS**: the stack speaks plain HTTP on loopback. For any real deployment put a TLS-terminating reverse proxy
+  in front of `web` (and add HSTS there). nginx in `web` **replaces** `X-Forwarded-For` with its peer address, so behind
+  another proxy the API would see that proxy's address as the client: configure nginx `real_ip` (`set_real_ip_from
+  <proxy>`, `real_ip_header X-Forwarded-For`) for the outer proxy first, otherwise every client shares one rate-limit
+  bucket. Also set `X-Forwarded-Proto` correctly in the outer proxy.
+- **Backups**: none automated. The database is the `enterprise-rag_db-data` volume (a verified
+  `sqlcmd BACKUP DATABASE` procedure is still to be documented); `reset --yes` deletes it irrevocably.
+- **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
+- Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
+- Ollama/Qdrant are not part of the stack yet (AI phases; Ollama will be reached on the host via
+  `host.docker.internal`).
+
+### Smoke test
+
+`node scripts/deploy-local.mjs smoke` runs `e2e/deployed-smoke.spec.ts` (project `deployed`) against the running stack;
+it changes the seeded admin password once per stack lifetime. Details: `docs/FRONTEND.md` "Deployed-stack smoke test".

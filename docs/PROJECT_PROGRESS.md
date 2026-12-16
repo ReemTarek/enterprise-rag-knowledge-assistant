@@ -9,6 +9,16 @@ Arabic / Material Symbols from npm (OFL), no inline script and no third-party or
 project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Phase 2b below is complete and still
 pending merge approval.
 
+**Containerization (branch `feature/containerization`, plan `docs/superpowers/plans/2026-12-16-containerization-and-readme.md`).**
+Task 1 done (non-root Dockerfiles for api/worker/web/migrate, nginx same-origin proxy with strict CSP, opt-in trusted
+forwarded headers). Task 2 done (2026-12-16): Compose profile `deploy` (db -> migrate -> api + worker -> web; only web
+published on 127.0.0.1:8080; read-only, cap-dropped, no-new-privileges containers; internal backend network; volumes
+`db-data` and `documents-data`), dev SQL moved to profile `dev` (`docker compose up -d sqlserver` unchanged; stop/reset
+now `docker compose --profile dev down [-v]`), `scripts/deploy-local.mjs` (env/up/down/reset/logs/status/smoke) and the
+Playwright project `deployed` (`e2e/deployed-smoke.spec.ts`, `npm run e2e:deployed`). Verified locally: fresh `up`,
+smoke x3 (idempotent password handling), restart persistence, reset, dev E2E flow. Next: Task 3 (CI job), Task 4
+(README). Docs: INFRASTRUCTURE "Deployment", SECURITY "Deployment hardening", FRONTEND "Deployed-stack smoke test".
+
 Phase 2b (Angular client shell) is complete on branch `phase-2b-angular-shell`, including the Phase 2b hardening
 (real-browser defects fixed, full-stack Playwright E2E suite, CI `e2e` job; plan
 `docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Pending merge approval.** CI on GitHub runs
@@ -206,7 +216,7 @@ Earlier verification (f58691b): 362 tests (Domain 16, Application 90, Architectu
 - ADRs: docs/ARCHITECTURE_DECISIONS/
 - Docs: ARCHITECTURE, INFRASTRUCTURE, SECURITY, API_DESIGN, DOMAIN_MODEL, DATABASE_DESIGN, IMPLEMENTATION_ROADMAP (all in docs/)
 - Solution: EnterpriseRag.sln; src/EnterpriseRag.*; tests/EnterpriseRag.*
-- Compose: docker-compose.yml (+ .env.example); CI: .github/workflows/ci.yml
+- Compose: docker-compose.yml (profiles dev, deploy; + .env.example); deploy helper: scripts/deploy-local.mjs; CI: .github/workflows/ci.yml
 - Migrations: src/EnterpriseRag.Infrastructure/Persistence/Migrations
 
 ## Pending work

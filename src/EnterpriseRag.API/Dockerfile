@@ -36,6 +36,11 @@ ENV ASPNETCORE_URLS=http://+:8080 \
     DOTNET_gcServer=0 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 COPY --from=build /app/publish .
+# Mount point for the document store (Compose named volume `documents-data`). Created here owned by the app user, so
+# Docker copies that ownership into a NEW empty named volume on first mount and uid 1654 can write to it.
+RUN mkdir -p /var/lib/enterprise-rag/documents \
+ && chown "$APP_UID:$APP_UID" /var/lib/enterprise-rag/documents \
+ && chmod 0750 /var/lib/enterprise-rag/documents
 # Non-root: the base image defines user "app" (uid/gid 1654, exported as $APP_UID).
 USER $APP_UID
 EXPOSE 8080
