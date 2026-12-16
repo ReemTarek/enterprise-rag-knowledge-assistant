@@ -16,8 +16,11 @@ published on 127.0.0.1:8080; read-only, cap-dropped, no-new-privileges container
 `db-data` and `documents-data`), dev SQL moved to profile `dev` (`docker compose up -d sqlserver` unchanged; stop/reset
 now `docker compose --profile dev down [-v]`), `scripts/deploy-local.mjs` (env/up/down/reset/logs/status/smoke) and the
 Playwright project `deployed` (`e2e/deployed-smoke.spec.ts`, `npm run e2e:deployed`). Verified locally: fresh `up`,
-smoke x3 (idempotent password handling), restart persistence, reset, dev E2E flow. Next: Task 3 (CI job), Task 4
-(README). Docs: INFRASTRUCTURE "Deployment", SECURITY "Deployment hardening", FRONTEND "Deployed-stack smoke test".
+smoke x3 (idempotent password handling), restart persistence, reset, dev E2E flow. Task 3 done (2026-12-16): CI job
+`container-smoke` builds the stack, runs the deployed smoke test, checks the logs for generated secrets and cleans up;
+all four CI jobs green on e1a9e13, container job about 2.5 to 3 minutes on a cold runner. Review fixes: the log file is
+deleted when a secret is found (so the failure-only artifact cannot publish it) and the diagnostic step has a timeout.
+One e2e run failed once and passed on rerun (cause unconfirmed). Next: Task 4 (README). Docs: INFRASTRUCTURE "Deployment", SECURITY "Deployment hardening", FRONTEND "Deployed-stack smoke test".
 
 Phase 2b (Angular client shell) is complete on branch `phase-2b-angular-shell`, including the Phase 2b hardening
 (real-browser defects fixed, full-stack Playwright E2E suite, CI `e2e` job; plan

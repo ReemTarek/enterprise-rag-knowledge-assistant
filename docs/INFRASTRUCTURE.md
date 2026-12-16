@@ -142,8 +142,9 @@ headers, proxy allow-list) against the real nginx entry point. Always (even on f
 ps` and the last 200 log lines of each service are printed, a step fails the job if any generated secret (or the rotated
 admin password) appears in those logs (it prints only the key name), and `reset --yes` removes containers and volumes.
 No layer cache is used (plain `compose build`; no registry, no `docker login`, nothing is pushed) to keep the job simple;
-the measured duration is recorded in `docs/PROJECT_PROGRESS.md`. A one-off informational step records the exit code of the
-API image started without configuration on native Linux (non-zero; 139 on both Docker Desktop and GitHub ubuntu-latest, shown as a notice annotation).
+the measured duration (about 2.5 to 3 minutes on a cold runner) is noted in `docs/PROJECT_PROGRESS.md`. An informational step (2-minute timeout) records the exit code of the
+API image started without configuration on native Linux (non-zero; observed as 139 on Docker Desktop and, via the notice annotation, on GitHub ubuntu-latest).
+If the secret check finds a value it deletes the log file, so the failure-only artifact upload publishes nothing.
 **No Playwright report or test results are uploaded for this project** (form fills and screenshots could show the admin
 passwords; traces are off); on failure only a text file with the container state and the service logs is kept (3 days).
 

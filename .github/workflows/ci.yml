@@ -299,6 +299,7 @@ jobs:
       # Prints only the exit code and the exception type name, never a value.
       - name: Diagnostic - API exit code without configuration
         continue-on-error: true
+        timeout-minutes: 2
         run: |
           set +e
           docker run --rm -e ASPNETCORE_ENVIRONMENT=Production enterprise-rag-api:local > "$RUNNER_TEMP/noconfig.txt" 2>&1
@@ -339,11 +340,12 @@ jobs:
           cat "$CI_DEPLOY_LOGS"
 
       # Fails the job if any generated or rotated secret appears in the captured logs; prints only the key name.
+      # On a leak the log file is deleted first so the failure-only artifact upload cannot publish it.
       - name: Verify the logs contain no secret
         if: always()
         run: |
           node --input-type=module -e "
-            import { existsSync, readFileSync } from 'node:fs';
+            import { existsSync, readFileSync, rmSync } from 'node:fs';
             import { parseEnv, SECRET_KEYS } from './scripts/deploy-local.mjs';
             const logs = readFileSync(process.env.CI_DEPLOY_LOGS, 'utf8');
             const values = parseEnv(readFileSync('.env', 'utf8'));
@@ -354,7 +356,7 @@ jobs:
               const pw = JSON.parse(readFileSync(saved, 'utf8')).password;
               if (pw && logs.includes(pw)) found.push('rotated admin password');
             }
-            if (found.length) { console.error('::error::Secret(s) found in container logs: ' + found.join(', ')); process.exit(1); }
+            if (found.length) { rmSync(process.env.CI_DEPLOY_LOGS, { force: true }); console.error('::error::Secret(s) found in container logs: ' + found.join(', ')); process.exit(1); }
             console.log('No generated secret appears in the captured logs (' + SECRET_KEYS.length + ' values + rotated password checked).');
           "
 
