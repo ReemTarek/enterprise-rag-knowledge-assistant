@@ -28,7 +28,8 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   concurrent rotation of the same token (row-version race) is handled the same way.
 - **Logout**: `POST /api/auth/logout` is anonymous - the refresh cookie is the credential, so a client whose access
   token has expired can still sign out. It revokes the token's family, always clears the cookie and succeeds silently
-  for unknown/missing cookies.
+  for unknown/missing cookies. The Angular client clears its in-memory session first and sends this call best effort
+  (5 s timeout); if it never reaches the server the cookie stays valid until expiry (see `docs/FRONTEND.md`).
 - **Lockout**: 5 consecutive wrong passwords (`Security:MaxFailedLogins`) lock the account for 15 minutes
   (`Security:LockoutMinutes`). Attempts during a lockout neither extend it nor count towards the next. Unknown,
   inactive and locked accounts burn one dummy hash verification and return the same generic 401 ("Invalid
@@ -37,7 +38,10 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   `POST /api/auth/password` 10/min, sharing one bucket (both are password oracles);
   `POST /api/auth/refresh` and `POST /api/auth/logout` 30/min. The partition key is the connection's remote IP. Behind
   a reverse proxy this needs `ForwardedHeaders` with a trusted-proxy list - Phase 11. `X-Forwarded-For` is never
-  read directly.
+  read directly. The limits are configuration-bound (`RateLimit:LoginPermitsPerMinute` = 10,
+  `RateLimit:RefreshPermitsPerMinute` = 30, validated 1-100000) only so that the E2E environment can raise them (its
+  browsers, workers and helpers share one IP; `scripts/e2e-stack.mjs` sets 1000/3000). **Production must keep the
+  defaults**; do not set these variables in a deployed environment.
 - **Per-request token re-validation**: on every authenticated request (JwtBearer `OnTokenValidated`) the user is
   looked up in SQL. The token is rejected (401) unless the user exists, is active, is not deleted and still holds
   exactly the role in the token. Deactivation, deletion and demotion therefore apply immediately, and authorization

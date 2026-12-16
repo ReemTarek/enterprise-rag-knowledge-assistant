@@ -1,0 +1,270 @@
+{
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "loading": "Loading...",
+    "retry": "Retry",
+    "close": "Close",
+    "confirm": "Confirm",
+    "yes": "Yes",
+    "no": "No",
+    "search": "Search",
+    "back": "Back",
+    "actions": "Actions",
+    "copy": "Copy"
+  },
+  "app": {
+    "name": "Enterprise RAG Knowledge Assistant"
+  },
+  "language": {
+    "name": {
+      "en": "English",
+      "de": "Deutsch",
+      "ar": "العربية"
+    },
+    "switch": "Change language"
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "network": "Cannot reach the server. Check your connection and try again.",
+    "correlationId": "Reference: {{id}}",
+    "unauthorized": "Your session has expired. Please sign in again.",
+    "forbidden": "You do not have permission to do this.",
+    "notFound": "The requested item was not found.",
+    "conflict": "This conflicts with the current state. Reload and try again.",
+    "preconditionFailed": "The item has changed since you opened it. Reload and try again.",
+    "preconditionRequired": "The request is missing the required version information.",
+    "tooManyRequests": "Too many requests. Please wait a moment and try again.",
+    "passwordChangeRequired": "You must change your password before continuing.",
+    "validation": "Some of the entered values are not valid."
+  },
+  "nav": {
+    "main": "Main navigation",
+    "openMenu": "Open navigation menu",
+    "knowledgeBases": "Knowledge bases",
+    "administration": "Administration"
+  },
+  "user": {
+    "menu": "Account menu",
+    "settings": "Settings",
+    "logout": "Sign out"
+  },
+  "title": {
+    "login": "Sign in",
+    "changePassword": "Change password",
+    "knowledgeBases": "Knowledge bases",
+    "admin": "Administration",
+    "settings": "Settings",
+    "forbidden": "Access denied",
+    "notFound": "Page not found",
+    "adminUsers": "User management"
+  },
+  "login": {
+    "heading": "Sign in",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Sign in",
+    "error": {
+      "invalid": "Invalid email or password.",
+      "rateLimited": "Too many attempts. Please wait a few minutes and try again."
+    },
+    "validation": {
+      "emailRequired": "Enter your email address.",
+      "emailInvalid": "Enter a valid email address.",
+      "passwordRequired": "Enter your password."
+    }
+  },
+  "changePassword": {
+    "heading": "Change password",
+    "banner": "You must change your password before you can continue.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm new password",
+    "submit": "Change password",
+    "hint": "At least 12 characters, with an upper-case Latin letter, a lower-case Latin letter and a digit.",
+    "validation": {
+      "required": "This field is required.",
+      "minLength": "The password must have at least 12 characters.",
+      "maxLength": "The password must have at most 128 characters.",
+      "upper": "Include at least one upper-case Latin letter (A-Z).",
+      "lower": "Include at least one lower-case Latin letter (a-z).",
+      "digit": "Include at least one digit.",
+      "mismatch": "Passwords do not match.",
+      "sameAsCurrent": "The new password must be different from the current one."
+    },
+    "error": {
+      "rejected": "The password could not be changed. Check your current password and the requirements, then try again.",
+      "rateLimited": "Too many attempts. Please wait a few minutes and try again."
+    }
+  },
+  "settings": {
+    "heading": "Settings",
+    "language": "Language",
+    "security": "Security",
+    "changePassword": "Change password"
+  },
+  "forbidden": {
+    "heading": "Access denied",
+    "body": "You do not have permission to view this page.",
+    "home": "Back to start"
+  },
+  "notFound": {
+    "heading": "Page not found",
+    "body": "The page you are looking for does not exist.",
+    "home": "Back to start"
+  },
+  "kb": {
+    "title": "Knowledge bases",
+    "role": {
+      "Viewer": "Viewer",
+      "Editor": "Editor",
+      "Owner": "Owner"
+    },
+    "paginator": {
+      "itemsPerPage": "Items per page",
+      "next": "Next page",
+      "previous": "Previous page",
+      "first": "First page",
+      "last": "Last page",
+      "range": "{{start}} - {{end}} of {{total}}",
+      "rangeEmpty": "0 of {{total}}"
+    },
+    "list": {
+      "new": "New knowledge base",
+      "loading": "Loading knowledge bases...",
+      "empty": "You are not a member of any knowledge base yet.",
+      "emptyHint": "Create one to get started.",
+      "tableLabel": "Knowledge bases",
+      "open": "Open {{name}}",
+      "columns": {
+        "name": "Name",
+        "description": "Description",
+        "role": "My role",
+        "updated": "Updated"
+      }
+    },
+    "create": {
+      "title": "New knowledge base",
+      "name": "Name",
+      "description": "Description",
+      "submit": "Create"
+    },
+    "validation": {
+      "nameRequired": "Enter a name.",
+      "nameMaxLength": "The name can have at most 200 characters.",
+      "descriptionMaxLength": "The description can have at most 2000 characters.",
+      "server": "The server rejected this value."
+    },
+    "detail": {
+      "back": "All knowledge bases",
+      "myRole": "Your role: {{role}}",
+      "tabs": {
+        "label": "Knowledge base sections",
+        "details": "Details",
+        "members": "Members"
+      },
+      "noDescription": "No description.",
+      "updated": "Last updated {{date}}",
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save changes",
+      "cancel": "Cancel",
+      "changedElsewhere": "This knowledge base was changed elsewhere. Reload it to see the latest version; your edits are not saved.",
+      "reload": "Reload",
+      "loading": "Loading...",
+      "deleteTitle": "Delete knowledge base",
+      "deleteMessage": "Delete \"{{name}}\"? It will disappear for all members.",
+      "deleted": "Knowledge base deleted.",
+      "saved": "Changes saved."
+    },
+    "members": {
+      "heading": "Members",
+      "tableLabel": "Members of this knowledge base",
+      "loading": "Loading members...",
+      "columns": {
+        "name": "Name",
+        "email": "Email",
+        "role": "Role",
+        "actions": "Actions"
+      },
+      "ownerOnly": "Only owners can change members.",
+      "add": "Add member",
+      "addSubmit": "Add",
+      "roleLabel": "Role",
+      "changeRoleFor": "Change role of {{name}}",
+      "remove": "Remove",
+      "removeFor": "Remove {{name}}",
+      "removeTitle": "Remove member",
+      "removeMessage": "Remove {{name}} from this knowledge base?",
+      "added": "Member added.",
+      "removed": "Member removed.",
+      "lastOwner": "A knowledge base must keep at least one owner.",
+      "alreadyMember": "This user is already a member.",
+      "userNotFound": "This user could not be found."
+    }
+  },
+  "admin": {
+    "title": "Administration",
+    "users": {
+      "title": "User management",
+      "loading": "Loading users...",
+      "empty": "There are no users yet.",
+      "tableLabel": "Users",
+      "new": "New user",
+      "active": "Active",
+      "inactive": "Inactive",
+      "noLockout": "Not locked out",
+      "mustChange": "Must change password",
+      "deactivate": "Deactivate",
+      "resetPassword": "Reset password",
+      "deactivateTitle": "Deactivate user?",
+      "deactivateMessage": "{{name}} will be signed out and will no longer be able to sign in.",
+      "resetTitle": "Reset password?",
+      "resetMessage": "A new temporary password will be created for {{name}}. All of their sessions will be ended.",
+      "cannotDeactivateSelf": "You cannot deactivate your own account.",
+      "columns": {
+        "displayName": "Name",
+        "email": "Email",
+        "role": "Role",
+        "active": "Status",
+        "lockout": "Locked until",
+        "mustChange": "Password change"
+      },
+      "create": {
+        "title": "New user",
+        "email": "Email",
+        "displayName": "Display name",
+        "role": "Role",
+        "submit": "Create user"
+      },
+      "validation": {
+        "emailRequired": "Enter an email address.",
+        "emailInvalid": "Enter a valid email address.",
+        "emailMaxLength": "The email address can have at most 256 characters.",
+        "emailDuplicate": "A user with this email address already exists.",
+        "nameRequired": "Enter a display name.",
+        "nameMaxLength": "The display name can have at most 200 characters."
+      }
+    },
+    "role": {
+      "User": "User",
+      "Admin": "Administrator"
+    },
+    "tempPassword": {
+      "title": "Temporary password",
+      "label": "Temporary password",
+      "warning": "This password is shown only once. The user must change it at first sign-in. Share it securely.",
+      "copied": "Copied",
+      "copyFailed": "Could not copy automatically. Select the password and copy it manually.",
+      "acknowledge": "I have saved this password"
+    }
+  },
+  "userPicker": {
+    "label": "Find a user",
+    "hint": "Type at least 2 characters of a name or email.",
+    "none": "No matching users.",
+    "error": "User search failed. Try again."
+  }
+}

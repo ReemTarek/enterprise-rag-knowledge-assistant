@@ -1,0 +1,270 @@
+{
+  "common": {
+    "save": "Speichern",
+    "cancel": "Abbrechen",
+    "delete": "Löschen",
+    "edit": "Bearbeiten",
+    "loading": "Wird geladen...",
+    "retry": "Erneut versuchen",
+    "close": "Schließen",
+    "confirm": "Bestätigen",
+    "yes": "Ja",
+    "no": "Nein",
+    "search": "Suchen",
+    "back": "Zurück",
+    "actions": "Aktionen",
+    "copy": "Kopieren"
+  },
+  "app": {
+    "name": "Enterprise RAG Wissensassistent"
+  },
+  "language": {
+    "name": {
+      "en": "English",
+      "de": "Deutsch",
+      "ar": "العربية"
+    },
+    "switch": "Sprache ändern"
+  },
+  "errors": {
+    "generic": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
+    "network": "Der Server ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "correlationId": "Referenz: {{id}}",
+    "unauthorized": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
+    "forbidden": "Sie haben keine Berechtigung für diese Aktion.",
+    "notFound": "Das angeforderte Element wurde nicht gefunden.",
+    "conflict": "Dies steht im Konflikt mit dem aktuellen Stand. Laden Sie neu und versuchen Sie es erneut.",
+    "preconditionFailed": "Das Element wurde geändert, seit Sie es geöffnet haben. Laden Sie neu und versuchen Sie es erneut.",
+    "preconditionRequired": "Der Anfrage fehlt die erforderliche Versionsangabe.",
+    "tooManyRequests": "Zu viele Anfragen. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
+    "passwordChangeRequired": "Sie müssen Ihr Passwort ändern, bevor Sie fortfahren.",
+    "validation": "Einige der eingegebenen Werte sind ungültig."
+  },
+  "nav": {
+    "main": "Hauptnavigation",
+    "openMenu": "Navigationsmenü öffnen",
+    "knowledgeBases": "Wissensdatenbanken",
+    "administration": "Verwaltung"
+  },
+  "user": {
+    "menu": "Kontomenü",
+    "settings": "Einstellungen",
+    "logout": "Abmelden"
+  },
+  "title": {
+    "login": "Anmelden",
+    "changePassword": "Passwort ändern",
+    "knowledgeBases": "Wissensdatenbanken",
+    "admin": "Verwaltung",
+    "settings": "Einstellungen",
+    "forbidden": "Zugriff verweigert",
+    "notFound": "Seite nicht gefunden",
+    "adminUsers": "Benutzerverwaltung"
+  },
+  "login": {
+    "heading": "Anmelden",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "submit": "Anmelden",
+    "error": {
+      "invalid": "Ungültige E-Mail-Adresse oder ungültiges Passwort.",
+      "rateLimited": "Zu viele Versuche. Bitte warten Sie einige Minuten und versuchen Sie es erneut."
+    },
+    "validation": {
+      "emailRequired": "Geben Sie Ihre E-Mail-Adresse ein.",
+      "emailInvalid": "Geben Sie eine gültige E-Mail-Adresse ein.",
+      "passwordRequired": "Geben Sie Ihr Passwort ein."
+    }
+  },
+  "changePassword": {
+    "heading": "Passwort ändern",
+    "banner": "Sie müssen Ihr Passwort ändern, bevor Sie fortfahren können.",
+    "current": "Aktuelles Passwort",
+    "new": "Neues Passwort",
+    "confirm": "Neues Passwort bestätigen",
+    "submit": "Passwort ändern",
+    "hint": "Mindestens 12 Zeichen mit lateinischem Großbuchstaben, lateinischem Kleinbuchstaben und Ziffer.",
+    "validation": {
+      "required": "Dieses Feld ist erforderlich.",
+      "minLength": "Das Passwort muss mindestens 12 Zeichen lang sein.",
+      "maxLength": "Das Passwort darf höchstens 128 Zeichen lang sein.",
+      "upper": "Verwenden Sie mindestens einen lateinischen Großbuchstaben (A-Z).",
+      "lower": "Verwenden Sie mindestens einen lateinischen Kleinbuchstaben (a-z).",
+      "digit": "Verwenden Sie mindestens eine Ziffer.",
+      "mismatch": "Die Passwörter stimmen nicht überein.",
+      "sameAsCurrent": "Das neue Passwort muss sich vom aktuellen unterscheiden."
+    },
+    "error": {
+      "rejected": "Das Passwort konnte nicht geändert werden. Prüfen Sie Ihr aktuelles Passwort und die Anforderungen und versuchen Sie es erneut.",
+      "rateLimited": "Zu viele Versuche. Bitte warten Sie einige Minuten und versuchen Sie es erneut."
+    }
+  },
+  "settings": {
+    "heading": "Einstellungen",
+    "language": "Sprache",
+    "security": "Sicherheit",
+    "changePassword": "Passwort ändern"
+  },
+  "forbidden": {
+    "heading": "Zugriff verweigert",
+    "body": "Sie haben keine Berechtigung, diese Seite anzuzeigen.",
+    "home": "Zurück zum Start"
+  },
+  "notFound": {
+    "heading": "Seite nicht gefunden",
+    "body": "Die gesuchte Seite existiert nicht.",
+    "home": "Zurück zum Start"
+  },
+  "kb": {
+    "title": "Wissensdatenbanken",
+    "role": {
+      "Viewer": "Betrachter",
+      "Editor": "Bearbeiter",
+      "Owner": "Besitzer"
+    },
+    "paginator": {
+      "itemsPerPage": "Einträge pro Seite",
+      "next": "Nächste Seite",
+      "previous": "Vorherige Seite",
+      "first": "Erste Seite",
+      "last": "Letzte Seite",
+      "range": "{{start}} - {{end}} von {{total}}",
+      "rangeEmpty": "0 von {{total}}"
+    },
+    "list": {
+      "new": "Neue Wissensdatenbank",
+      "loading": "Wissensdatenbanken werden geladen...",
+      "empty": "Sie sind noch in keiner Wissensdatenbank Mitglied.",
+      "emptyHint": "Legen Sie eine an, um zu beginnen.",
+      "tableLabel": "Wissensdatenbanken",
+      "open": "{{name}} öffnen",
+      "columns": {
+        "name": "Name",
+        "description": "Beschreibung",
+        "role": "Meine Rolle",
+        "updated": "Aktualisiert"
+      }
+    },
+    "create": {
+      "title": "Neue Wissensdatenbank",
+      "name": "Name",
+      "description": "Beschreibung",
+      "submit": "Erstellen"
+    },
+    "validation": {
+      "nameRequired": "Geben Sie einen Namen ein.",
+      "nameMaxLength": "Der Name darf höchstens 200 Zeichen lang sein.",
+      "descriptionMaxLength": "Die Beschreibung darf höchstens 2000 Zeichen lang sein.",
+      "server": "Der Server hat diesen Wert abgelehnt."
+    },
+    "detail": {
+      "back": "Alle Wissensdatenbanken",
+      "myRole": "Ihre Rolle: {{role}}",
+      "tabs": {
+        "label": "Bereiche der Wissensdatenbank",
+        "details": "Details",
+        "members": "Mitglieder"
+      },
+      "noDescription": "Keine Beschreibung.",
+      "updated": "Zuletzt aktualisiert {{date}}",
+      "edit": "Bearbeiten",
+      "delete": "Löschen",
+      "save": "Änderungen speichern",
+      "cancel": "Abbrechen",
+      "changedElsewhere": "Diese Wissensdatenbank wurde an anderer Stelle geändert. Laden Sie sie neu, um die aktuelle Version zu sehen; Ihre Änderungen wurden nicht gespeichert.",
+      "reload": "Neu laden",
+      "loading": "Wird geladen...",
+      "deleteTitle": "Wissensdatenbank löschen",
+      "deleteMessage": "„{{name}}“ löschen? Sie verschwindet für alle Mitglieder.",
+      "deleted": "Wissensdatenbank gelöscht.",
+      "saved": "Änderungen gespeichert."
+    },
+    "members": {
+      "heading": "Mitglieder",
+      "tableLabel": "Mitglieder dieser Wissensdatenbank",
+      "loading": "Mitglieder werden geladen...",
+      "columns": {
+        "name": "Name",
+        "email": "E-Mail",
+        "role": "Rolle",
+        "actions": "Aktionen"
+      },
+      "ownerOnly": "Nur Besitzer können Mitglieder ändern.",
+      "add": "Mitglied hinzufügen",
+      "addSubmit": "Hinzufügen",
+      "roleLabel": "Rolle",
+      "changeRoleFor": "Rolle von {{name}} ändern",
+      "remove": "Entfernen",
+      "removeFor": "{{name}} entfernen",
+      "removeTitle": "Mitglied entfernen",
+      "removeMessage": "{{name}} aus dieser Wissensdatenbank entfernen?",
+      "added": "Mitglied hinzugefügt.",
+      "removed": "Mitglied entfernt.",
+      "lastOwner": "Eine Wissensdatenbank muss mindestens einen Besitzer behalten.",
+      "alreadyMember": "Dieser Benutzer ist bereits Mitglied.",
+      "userNotFound": "Dieser Benutzer wurde nicht gefunden."
+    }
+  },
+  "admin": {
+    "title": "Verwaltung",
+    "users": {
+      "title": "Benutzerverwaltung",
+      "loading": "Benutzer werden geladen...",
+      "empty": "Es gibt noch keine Benutzer.",
+      "tableLabel": "Benutzer",
+      "new": "Neuer Benutzer",
+      "active": "Aktiv",
+      "inactive": "Inaktiv",
+      "noLockout": "Nicht gesperrt",
+      "mustChange": "Passwortänderung erforderlich",
+      "deactivate": "Deaktivieren",
+      "resetPassword": "Passwort zurücksetzen",
+      "deactivateTitle": "Benutzer deaktivieren?",
+      "deactivateMessage": "{{name}} wird abgemeldet und kann sich nicht mehr anmelden.",
+      "resetTitle": "Passwort zurücksetzen?",
+      "resetMessage": "Für {{name}} wird ein neues temporäres Passwort erstellt. Alle Sitzungen werden beendet.",
+      "cannotDeactivateSelf": "Sie können Ihr eigenes Konto nicht deaktivieren.",
+      "columns": {
+        "displayName": "Name",
+        "email": "E-Mail",
+        "role": "Rolle",
+        "active": "Status",
+        "lockout": "Gesperrt bis",
+        "mustChange": "Passwortänderung"
+      },
+      "create": {
+        "title": "Neuer Benutzer",
+        "email": "E-Mail",
+        "displayName": "Anzeigename",
+        "role": "Rolle",
+        "submit": "Benutzer erstellen"
+      },
+      "validation": {
+        "emailRequired": "Geben Sie eine E-Mail-Adresse ein.",
+        "emailInvalid": "Geben Sie eine gültige E-Mail-Adresse ein.",
+        "emailMaxLength": "Die E-Mail-Adresse darf höchstens 256 Zeichen lang sein.",
+        "emailDuplicate": "Ein Benutzer mit dieser E-Mail-Adresse existiert bereits.",
+        "nameRequired": "Geben Sie einen Anzeigenamen ein.",
+        "nameMaxLength": "Der Anzeigename darf höchstens 200 Zeichen lang sein."
+      }
+    },
+    "role": {
+      "User": "Benutzer",
+      "Admin": "Administrator"
+    },
+    "tempPassword": {
+      "title": "Temporäres Passwort",
+      "label": "Temporäres Passwort",
+      "warning": "Dieses Passwort wird nur einmal angezeigt. Der Benutzer muss es bei der ersten Anmeldung ändern. Geben Sie es sicher weiter.",
+      "copied": "Kopiert",
+      "copyFailed": "Automatisches Kopieren nicht möglich. Markieren Sie das Passwort und kopieren Sie es manuell.",
+      "acknowledge": "Ich habe dieses Passwort gespeichert"
+    }
+  },
+  "userPicker": {
+    "label": "Benutzer suchen",
+    "hint": "Geben Sie mindestens 2 Zeichen eines Namens oder einer E-Mail-Adresse ein.",
+    "none": "Keine passenden Benutzer.",
+    "error": "Die Benutzersuche ist fehlgeschlagen. Versuchen Sie es erneut."
+  }
+}

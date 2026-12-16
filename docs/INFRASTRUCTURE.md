@@ -52,6 +52,8 @@ Secrets must never be committed.
 | `Security__MaxFailedLogins` | no | 5 | lockout threshold (1-100) |
 | `Security__LockoutMinutes` | no | 15 | 1-1440 |
 | `Security__MinPasswordLength` | no | 12 | 8-128 |
+| `RateLimit__LoginPermitsPerMinute` | no | 10 | per client IP, fixed 1-minute window, login + password change (1-100000). **Keep the default in production**; only the E2E stack raises it (1000), because the whole suite shares one IP |
+| `RateLimit__RefreshPermitsPerMinute` | no | 30 | same for refresh + logout (1-100000); E2E stack: 3000 |
 
 Generate a signing key (cryptographically random, works on Windows PowerShell 5.1 and later):
 
@@ -105,7 +107,64 @@ Ollama runs natively on Windows, outside Compose (unchanged). The API on the hos
 permissions: checkout, `setup-dotnet` (SDK from `global.json`), restore,
 `dotnet build -c Release --no-restore`, `dotnet test -c Release --no-build` (all test projects,
 including architecture tests; Testcontainers uses the runner's Docker). No secrets are used.
-No frontend job until Phase 2.
+A second job, `frontend`, runs `npm ci`, `npm run lint`, `npm run test:ci` and `npm run build` in
+`frontend/enterprise-rag-web` on Node 24.x (Active LTS; Node 26 is used locally but is not LTS yet).
+
+A third job, `e2e` ("End-to-end (Playwright)", `needs: [build-test, frontend]`, 30-minute timeout), runs the full-stack
+Playwright suite: a SQL Server **service container** (`mcr.microsoft.com/mssql/server`, the same tag as
+`docker-compose.yml`, port 1433, `sqlcmd` health check) -> `node scripts/e2e-stack.mjs --ci` (migrations into a fresh
+`EnterpriseRagE2e` database, API in Release on `127.0.0.1:5180` with `RateLimit__LoginPermitsPerMinute=1000` /
+`RateLimit__RefreshPermitsPerMinute=3000` - E2E only, production keeps 10/30) -> readiness wait (max 180 s) ->
+`npm run e2e` -> HTML report, traces/screenshots and the stack log uploaded as artifacts (3 days; they can contain traces with the run's generated credentials). The database is fresh
+per run because the service container is ephemeral. Details and how to reproduce a CI failure: `docs/FRONTEND.md`
+"E2E tests".
+
+Secrets in the `e2e` job: still no repository secrets. The JWT signing key and the E2E admin passwords are generated per
+run (`openssl rand`, `e2e-stack`) and masked with `::add-mask::` before anything could print them. The SA password is
+the exception, on purpose: GitHub service containers start before any step and cannot read step outputs or
+`$GITHUB_ENV`, so a value generated in a step cannot reach `MSSQL_SA_PASSWORD`. The workflow therefore defines a
+**CI-only throwaway** derived from the run id (`E2e-<run_id>-Strong!1`, different per run). Because the run id is
+public, anyone can derive the value: it is **not a secret and gets no protection**. The `::add-mask::` in the job's first
+step is cosmetic only (it keeps the literal out of later log lines); the service container was already created with the
+value before any step ran. This is acceptable only because the container exists only for that job on that runner, is
+not reachable from outside, and holds only generated test data. Never reuse that pattern for a real credential or
+server: use an encrypted repository/environment secret.
+
+## Frontend (dev)
+
+Prerequisites: Node >= 22.22.3 (24 or 26 also fine) and npm 11. From `frontend/enterprise-rag-web`:
+
+- `npm ci` - install exact locked dependencies.
+- `npm start` - dev server on http://localhost:4200; `proxy.conf.json` forwards `/api` and `/health`
+  to the API at `http://127.0.0.1:5180` (start the API first).
+- `npm run test:ci` - single non-interactive run (Vitest + jsdom), exits non-zero on failure.
+- `npm run lint` - angular-eslint, `scripts/check-no-unsafe.mjs` and its self-test (bans `innerHTML`,
+  `bypassSecurityTrust`, `eval(`, token/password in web storage).
+- `npm run build` - production build into `dist/`.
+
+To point at another API, edit the `target` values in `proxy.conf.json` (or run
+`npx ng serve --proxy-config <other-file>.json`).
+
+### Full-stack local run (API + Angular)
+
+Start order: (1) Compose SQL and migrations (above), (2) the API, (3) `npm start`.
+
+1. API, in Release, from the API project directory (so `appsettings.json` is found), without the launch profile, with
+   the env vars from the table above:
+   `cd src/EnterpriseRag.API && ASPNETCORE_URLS=http://127.0.0.1:5180 dotnet run -c Release --no-launch-profile`.
+   5180 is the port `proxy.conf.json` expects (the API launch-profile port).
+2. `cd frontend/enterprise-rag-web && npm ci && npm start`, then open http://localhost:4200 (the client) - the API is
+   reached through the proxy at `http://localhost:4200/api/...` and `/health/ready`.
+3. First sign-in of the seeded admin (`Seed__AdminEmail` / `Seed__AdminPassword`): the login succeeds with
+   `mustChangePassword: true`, the client sends you to the change-password screen, and every other API call answers 403
+   `password-change-required` until you change the password (the same access token works afterwards).
+4. Cookie note: the refresh cookie is `Secure`. Browsers accept and send `Secure` cookies on `http://localhost`, so the
+   dev setup works; curl over http does not resend it automatically, pass `-H "Cookie: refresh_token=..."` manually to
+   `/api/auth/*`.
+5. Stop both processes; `docker compose down -v` deletes the database; delete the throwaway `.env`.
+
+Verified on 2026-11-23 with curl through the proxy (see `docs/PROJECT_PROGRESS.md`).
+
 
 ## Later
 
