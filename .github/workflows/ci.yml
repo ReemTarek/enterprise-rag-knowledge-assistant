@@ -65,6 +65,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check build for CSP-incompatible output
+        run: npm run check:build-csp
+
   # Full stack: SQL Server (service container) -> migrations -> API (Release) -> Angular dev server -> Chromium.
   # scripts/e2e-stack.mjs --ci migrates and starts the API (with the E2E-only raised auth rate limits) and generates
   # the E2E admin credentials into the git-ignored e2e/.auth/stack.env.json; Playwright starts the dev server.
@@ -179,6 +182,8 @@ jobs:
           tail -n 100 "$RUNNER_TEMP/e2e-stack.log"
           exit 1
 
+      # Runs the dev-server project and the `chromium-prod` project (strict-CSP spec): Playwright builds the production
+      # app and serves it with scripts/serve-dist.mjs itself (about 10 s extra).
       - name: Run the E2E suite
         env:
           CI: "true"
