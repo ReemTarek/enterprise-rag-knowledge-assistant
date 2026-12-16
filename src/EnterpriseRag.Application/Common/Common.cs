@@ -10,6 +10,37 @@ public class ConflictException(string message) : Exception(message);
 /// </summary>
 public sealed class ConcurrencyConflictException(string message) : ConflictException(message);
 
+/// <summary>
+/// The same content (SHA-256) is already active in the knowledge base. Maps to HTTP 409 with
+/// <see cref="ExistingDocumentId"/> so the client can link to the existing document.
+/// </summary>
+public sealed class DuplicateDocumentException(Guid existingDocumentId)
+    : ConflictException("A document with the same content already exists in this knowledge base.")
+{
+    public Guid ExistingDocumentId { get; } = existingDocumentId;
+}
+
+/// <summary>
+/// An uploaded file was rejected. <see cref="Code"/> is one of <see cref="FileRejectionCodes"/> and is safe to return to
+/// the client (it never contains file names or content). The API maps <c>too_large</c> to HTTP 413 and the other codes
+/// to 400 (<c>file-rejected</c> problem type carrying the code).
+/// </summary>
+public sealed class FileRejectedException(string code) : Exception("The file was rejected: " + code + ".")
+{
+    public string Code { get; } = code;
+}
+
+/// <summary>Stable rejection codes (also stored as the failed version's <c>ErrorCode</c>).</summary>
+public static class FileRejectionCodes
+{
+    public const string Empty = "empty";
+    public const string TooLarge = "too_large";
+    public const string UnsupportedType = "unsupported_type";
+    public const string ContentMismatch = "content_mismatch";
+    public const string Corrupt = "corrupt";
+    public const string Malware = "malware";
+}
+
 public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSize, int TotalCount);
 
 public static class Paging
@@ -51,10 +82,17 @@ public static class AuditActions
     public const string MemberAdded = "kb.member.added";
     public const string MemberRoleChanged = "kb.member.role_changed";
     public const string MemberRemoved = "kb.member.removed";
+    public const string DocumentUploaded = "document.uploaded";
+    public const string DocumentUploadFailed = "document.upload_failed";
+    public const string DocumentDownloaded = "document.downloaded";
+    public const string DocumentRenamed = "document.renamed";
+    public const string DocumentDeleted = "document.deleted";
+    public const string DocumentPurged = "document.purged";
 }
 
 public static class AuditTargets
 {
     public const string User = "User";
     public const string KnowledgeBase = "KnowledgeBase";
+    public const string Document = "Document";
 }

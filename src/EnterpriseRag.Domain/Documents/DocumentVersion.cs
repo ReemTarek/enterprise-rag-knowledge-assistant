@@ -14,6 +14,9 @@ public class DocumentVersion : AuditableEntity
 
     public Guid DocumentId { get; private set; }
 
+    /// <summary>Copy of the owning document's knowledge base (denormalised for the per-KB duplicate-hash unique index).</summary>
+    public Guid KnowledgeBaseId { get; private set; }
+
     public int VersionNumber { get; private set; }
 
     public string OriginalFileName { get; private set; } = string.Empty;
@@ -59,7 +62,7 @@ public class DocumentVersion : AuditableEntity
     };
 
     internal static DocumentVersion Create(
-        Guid documentId, int versionNumber, string originalFileName, DetectedFileType type, string storageKey)
+        Guid documentId, Guid knowledgeBaseId, int versionNumber, string originalFileName, DetectedFileType type, string storageKey)
     {
         if (string.IsNullOrWhiteSpace(originalFileName)
             || originalFileName.Length > MaxFileNameLength
@@ -76,6 +79,7 @@ public class DocumentVersion : AuditableEntity
         return new DocumentVersion
         {
             DocumentId = documentId,
+            KnowledgeBaseId = knowledgeBaseId,
             VersionNumber = versionNumber,
             OriginalFileName = originalFileName,
             FileType = type,

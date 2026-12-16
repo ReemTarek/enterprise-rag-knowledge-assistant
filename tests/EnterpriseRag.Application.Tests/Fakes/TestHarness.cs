@@ -1,7 +1,9 @@
 using EnterpriseRag.Application.Auth;
+using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.KnowledgeBases;
 using EnterpriseRag.Application.Security;
 using EnterpriseRag.Application.Users;
+using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.KnowledgeBases;
 using EnterpriseRag.Shared.Options;
@@ -16,6 +18,7 @@ public sealed class TestHarness
     public TestHarness()
     {
         Tokens = new FakeTokenService(Clock);
+        Inspector = new FakeFileInspector(Storage);
     }
 
     public FakeClock Clock { get; } = new(new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc));
@@ -95,4 +98,63 @@ public sealed class TestHarness
     public RemoveMemberHandler RemoveMember() => new(Db, Policy, Audit);
 
     public ListMembersHandler ListMembers() => new(Db, Query, Policy);
+
+    public FakeFileStorage Storage { get; } = new();
+
+    public FakeFileInspector Inspector { get; }
+
+    public FakeFileScanner Scanner { get; } = new();
+
+    public StorageOptions StorageOptions { get; } = new() { Local = { RootPath = "unused" } };
+
+    public UploadDocumentHandler UploadDocument() =>
+        new(Db, Query, Policy, CurrentUser, Inspector, Scanner, Storage, StorageOptions, Clock, Audit);
+
+    public ReplaceDocumentVersionHandler ReplaceDocumentVersion() =>
+        new(Db, Query, Policy, CurrentUser, Inspector, Scanner, Storage, StorageOptions, Clock, Audit);
+
+    public ListDocumentsHandler ListDocuments() => new(Db, Query, Policy);
+
+    public GetDocumentHandler GetDocument() => new(Db, Query, Policy);
+
+    public DownloadDocumentVersionHandler DownloadDocumentVersion() => new(Db, Query, Policy, Storage, Audit);
+
+    public RenameDocumentHandler RenameDocument() => new(Db, Query, Policy, Audit);
+
+    public DeleteDocumentHandler DeleteDocument() => new(Db, Query, Policy, Clock, Audit);
+
+    public PurgeDeletedDocumentsHandler PurgeDeletedDocuments() => new(Db, Query, Storage, StorageOptions, Clock, Audit);
+
+    /// <summary>Seeds a committed document with one version per status (Uploaded versions get a hash and an object).</summary>
+    public Document AddDocument(Guid kbId, string title, params DocumentVersionStatus[] statuses)
+    {
+        var doc = Document.Create(kbId, title, Guid.NewGuid());
+        doc.CreatedAt = Clock.UtcNow;
+        foreach (var status in statuses)
+        {
+            var versionId = Guid.CreateVersion7();
+            var key = StorageKeys.For(kbId, doc.Id, versionId);
+            var v = doc.AddVersion(title + ".pdf", DetectedFileType.Pdf, key, Clock.UtcNow);
+            v.Id = versionId;
+            if (status == DocumentVersionStatus.Pending)
+            {
+                continue;
+            }
+
+            doc.MarkVersionUploading(v.Id);
+            if (status == DocumentVersionStatus.Failed)
+            {
+                doc.MarkVersionFailed(v.Id, "storage_error");
+            }
+            else if (status == DocumentVersionStatus.Uploaded)
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes("%PDF-" + v.Id);
+                Storage.Objects[key] = bytes;
+                doc.MarkVersionUploaded(v.Id, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), bytes.Length);
+            }
+        }
+
+        Db.AddCommitted(doc);
+        return doc;
+    }
 }

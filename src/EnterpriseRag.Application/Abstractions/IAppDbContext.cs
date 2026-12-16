@@ -1,4 +1,5 @@
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.KnowledgeBases;
 
@@ -20,7 +21,25 @@ public interface IAppDbContext
 
     IQueryable<AuditLog> AuditLogs { get; }
 
+    /// <summary>
+    /// Live (not soft-deleted) document aggregates; implementations must load <see cref="Document.Versions"/>. Handlers still
+    /// scope every lookup by knowledge base AND document id.
+    /// </summary>
+    IQueryable<Document> Documents { get; }
+
+    /// <summary>
+    /// Every document INCLUDING soft-deleted ones (the soft-delete filter is bypassed), with versions loaded. For the
+    /// system purge only — never use it to serve a user request.
+    /// </summary>
+    IQueryable<Document> AllDocuments { get; }
+
     void Add<T>(T entity) where T : class;
+
+    /// <summary>
+    /// Marks an entity (and, for an aggregate root, its owned children) for deletion at the next
+    /// <see cref="SaveChangesAsync"/>. Hard delete: used only by the document purge after the grace window.
+    /// </summary>
+    void Remove<T>(T entity) where T : class;
 
     /// <summary>
     /// Declares the row version the client last saw (If-Match) for optimistic concurrency. On a mismatch with the loaded
@@ -29,6 +48,9 @@ public interface IAppDbContext
     /// Concurrency failures on entities without a declared row version are plain <see cref="Common.ConflictException"/>s.
     /// </summary>
     void SetExpectedRowVersion(KnowledgeBase knowledgeBase, byte[] rowVersion);
+
+    /// <summary>Same contract as the knowledge-base overload, for a document (rename with If-Match).</summary>
+    void SetExpectedRowVersion(Document document, byte[] rowVersion);
 
     /// <summary>
     /// Persists tracked changes. Implementations MUST throw <see cref="Common.ConflictException"/> (never a provider

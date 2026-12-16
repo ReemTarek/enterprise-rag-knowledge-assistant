@@ -61,6 +61,15 @@ public class DocumentTests
     }
 
     [Fact]
+    public void AddVersion_CopiesKnowledgeBaseId_ToVersion()
+    {
+        var kbId = Guid.NewGuid();
+        var doc = Document.Create(kbId, "Title", Guid.NewGuid());
+        var v = doc.AddVersion("a.pdf", DetectedFileType.Pdf, "k1", Now);
+        Assert.Equal(kbId, v.KnowledgeBaseId);
+    }
+
+    [Fact]
     public void AddVersion_RejectsNonUtcClock()
     {
         var doc = NewDoc();
@@ -234,6 +243,33 @@ public class DocumentTests
         Assert.Throws<DomainException>(() => doc.MarkVersionUploading(Guid.NewGuid()));
         Assert.Throws<DomainException>(() => doc.MarkVersionUploaded(Guid.NewGuid(), Hash, 1));
         Assert.Throws<DomainException>(() => doc.MarkVersionFailed(Guid.NewGuid(), "x"));
+    }
+
+    [Fact]
+    public void Delete_SoftDeletes_AndMovesFinishedVersionsToDeleting()
+    {
+        var doc = NewDoc();
+        var uploaded = AddUploaded(doc);
+        var failed = doc.AddVersion("b.pdf", DetectedFileType.Pdf, "k2", Now);
+        doc.MarkVersionUploading(failed.Id);
+        doc.MarkVersionFailed(failed.Id, "corrupt");
+        var uploading = doc.AddVersion("c.pdf", DetectedFileType.Pdf, "k3", Now);
+        doc.MarkVersionUploading(uploading.Id);
+        var pending = doc.AddVersion("d.pdf", DetectedFileType.Pdf, "k4", Now);
+
+        Assert.Throws<DomainException>(() => doc.Delete(DateTime.Now));
+        Assert.False(doc.IsDeleted);
+        Assert.Equal(DocumentVersionStatus.Uploaded, uploaded.Status);
+
+        doc.Delete(Now);
+
+        Assert.True(doc.IsDeleted);
+        Assert.Equal(Now, doc.DeletedAt);
+        Assert.Equal(DocumentVersionStatus.Deleting, uploaded.Status);
+        Assert.Equal(DocumentVersionStatus.Deleting, failed.Status);
+        Assert.Equal(DocumentVersionStatus.Uploading, uploading.Status); // cannot transition; purged with the document
+        Assert.Equal(DocumentVersionStatus.Pending, pending.Status);
+        Assert.Throws<DomainException>(() => doc.Delete(Now));
     }
 
     [Fact]

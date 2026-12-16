@@ -40,6 +40,20 @@ public partial class Document : SoftDeletableEntity
 
     public void Rename(string title) => Title = ValidateTitle(title);
 
+    /// <summary>
+    /// Soft-deletes the document and moves every version that may legally do so (Uploaded, Indexed, Failed) to
+    /// <see cref="DocumentVersionStatus.Deleting"/>, so its content no longer counts as "active" (e.g. for duplicate
+    /// detection). Pending/Uploading versions keep their status; the purge removes them with the document.
+    /// </summary>
+    public void Delete(DateTime utcNow)
+    {
+        MarkDeleted(utcNow);
+        foreach (var version in _versions.Where(v => DocumentVersion.CanTransitionTo(v.Status, DocumentVersionStatus.Deleting)))
+        {
+            version.TransitionTo(DocumentVersionStatus.Deleting);
+        }
+    }
+
     public DocumentVersion AddVersion(string originalFileName, DetectedFileType type, string storageKey, DateTime utcNow)
     {
         if (utcNow.Kind != DateTimeKind.Utc)
@@ -52,7 +66,7 @@ public partial class Document : SoftDeletableEntity
             throw new DomainException($"A document can have at most {MaxVersions} versions.");
         }
 
-        var version = DocumentVersion.Create(Id, NextVersionNumber, originalFileName, type, storageKey);
+        var version = DocumentVersion.Create(Id, KnowledgeBaseId, NextVersionNumber, originalFileName, type, storageKey);
         version.CreatedAt = utcNow;
         NextVersionNumber++;
         _versions.Add(version);

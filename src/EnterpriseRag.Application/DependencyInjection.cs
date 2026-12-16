@@ -1,4 +1,5 @@
 using EnterpriseRag.Application.Auth;
+using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.KnowledgeBases;
 using EnterpriseRag.Application.Security;
 using EnterpriseRag.Application.Users;
@@ -10,8 +11,9 @@ public static class DependencyInjection
 {
     /// <summary>
     /// Registers the access policy and all use-case handlers (scoped). The ports (<c>IAppDbContext</c>,
-    /// <c>IAsyncQueryExecutor</c>, <c>IPasswordHasher</c>, <c>ITokenService</c>, <c>IAuditLogger</c>) and the plain
-    /// <c>SecurityOptions</c> instance are registered by Infrastructure.
+    /// <c>IAsyncQueryExecutor</c>, <c>IPasswordHasher</c>, <c>ITokenService</c>, <c>IAuditLogger</c>,
+    /// <c>IFileStorageService</c>, <c>IFileInspector</c>, <c>IFileScanner</c>) and the plain <c>SecurityOptions</c> and
+    /// <c>StorageOptions</c> instances are registered by Infrastructure.
     /// </summary>
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
@@ -38,6 +40,15 @@ public static class DependencyInjection
         services.AddScoped<ChangeMemberRoleHandler>();
         services.AddScoped<RemoveMemberHandler>();
         services.AddScoped<ListMembersHandler>();
+
+        services.AddScoped<UploadDocumentHandler>();
+        services.AddScoped<ReplaceDocumentVersionHandler>();
+        services.AddScoped<ListDocumentsHandler>();
+        services.AddScoped<GetDocumentHandler>();
+        services.AddScoped<DownloadDocumentVersionHandler>();
+        services.AddScoped<RenameDocumentHandler>();
+        services.AddScoped<DeleteDocumentHandler>();
+        services.AddScoped<PurgeDeletedDocumentsHandler>();
         return services;
     }
 }
