@@ -29,9 +29,9 @@ passed, `dotnet test` 426 passed). The containerization plan is complete. Docs: 
 
 Phase 2b (Angular client shell) is complete on branch `phase-2b-angular-shell`, including the Phase 2b hardening
 (real-browser defects fixed, full-stack Playwright E2E suite, CI `e2e` job; plan
-`docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Pending merge approval.** CI on GitHub runs
-three jobs (`build-test`, `frontend`, `e2e`); see "Phase 2b hardening" below for the green run. NOT merged to main.
-Phase 2a (backend) is merged on main; Phase 1 was completed earlier.
+`docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Merged to `main`.** CI on GitHub runs
+four jobs (`build-test`, `frontend`, `e2e`, `container-smoke`); see "Phase 2b hardening" below for the first green run.
+Phase 2a (backend) and Phase 1 are merged on main as well.
 
 ### Phase 2b hardening (2026-11-27)
 - Commits: 5c8e63c fix(web): ui defects; bcf0554 / e25f0af E2E harness; 285e7c7 / 6ed5f75 auth, session, i18n/RTL and
@@ -326,6 +326,6 @@ Deferred Phase 2a findings (from per-task reviews; items fixed in the final wave
 
 ## Next task
 0. Containerization: review and merge decision for `feature/containerization` (README is the entry point).
-1. Phase 2b: merge decision.
+1. Phase 2b: merged to `main` (done).
 2. Phase 3: Task 1 (self-hosted fonts / CSP-friendly build) done; next the documents tasks - upload, S3/local
    storage, versions, lifecycle + UI (include leave-KB and admin assign-owner).

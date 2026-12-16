@@ -15,7 +15,7 @@ needed to run anything that exists today.
 |---|---|---|
 | 1 | Solution skeleton, onion architecture with enforced rules, EF Core, logging, health checks, CI | Done, merged |
 | 2a | Backend: identity (JWT + rotating refresh cookie), users, knowledge bases, membership, authorization, rate limiting | Done, merged |
-| 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done (pending merge decision on its branch) |
+| 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done, merged to `main` |
 | Containerization | Docker images and a one-command local deployment, CI smoke test, this documentation | Done on `feature/containerization` |
 | 3 | Documents: upload, storage, versions, lifecycle | In progress on `phase-3-documents` (fonts/CSP work done; not merged) |
 | 4+ | Ingestion and embeddings, retrieval, chat with citations, evaluation, production hardening | Planned |
@@ -91,7 +91,7 @@ node scripts/deploy-local.mjs status           # containers and health
 node scripts/deploy-local.mjs logs api         # recent logs: db, migrate, api, worker, web (all if no name)
 node scripts/deploy-local.mjs down             # stop and remove containers, KEEP the data
 node scripts/deploy-local.mjs up --no-build    # start again from the existing images
-node scripts/deploy-local.mjs reset --yes      # stop and DELETE the deployment data (database, documents)
+node scripts/deploy-local.mjs reset --yes      # stop and DELETE the deployment data (the database; documents too, once they exist)
 node scripts/deploy-local.mjs smoke            # automated smoke test against the running stack
 ```
 
@@ -340,7 +340,7 @@ Ports: web `127.0.0.1:8080` (deploy), SQL Server `127.0.0.1:1433` (dev profile o
 
 Enforced today: passwords hashed, account lockout, rotating refresh tokens in an `HttpOnly; Secure; SameSite=Strict`
 cookie with reuse detection, access token kept in memory only, server-enforced forced password change, role-based
-access that answers "not found" to non-members, per-IP rate limits on sign-in and refresh, strict CSP and security
+access that answers "not found" to non-members, per-IP rate limits on sign-in and refresh, a strict CSP (inline styles only) and security
 headers from nginx, no CORS, non-root read-only containers with dropped capabilities, only the web port published on
 loopback, no secret in the repository, images or container logs (CI checks the logs).
 
@@ -351,8 +351,8 @@ documents and AI because they do not exist yet.
 
 Dependencies: NuGet vulnerability advisories fail the build (warnings as errors), CI installs from lockfiles
 (`npm ci`), and `npm audit --omit=dev --audit-level=high` should be clean. To bump a dependency, change it in
-`Directory.Packages.props` or `package.json`, rebuild, run all suites, and record advisories fixed. Report security
-problems privately to the maintainer, not in a public issue. Details: [docs/SECURITY.md](docs/SECURITY.md).
+`Directory.Packages.props` or `package.json`, rebuild, run all suites, and record advisories fixed. There is no formal
+disclosure process yet; please contact the author directly rather than opening a public issue. Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Troubleshooting
 
@@ -369,14 +369,16 @@ problems privately to the maintainer, not in a public issue. Details: [docs/SECU
 | Frontend commands complain about the Node version | `package.json` requires Node `^22.22.3`, `^24.15.0` or `>=26`. `node --test` needs a glob or file path, not a bare directory, on Node 22+ (the npm scripts already do). |
 | `npm run e2e` reuses an old dev server | Playwright reuses a running server on port 4200 locally. Stop the stale `npm start`. |
 | `npm run e2e:stack -- --fresh` stops with a missing `.env` | `--fresh` recreates the dev SQL volume and needs the SA password: create `.env` first (`node scripts/deploy-local.mjs env`). |
-| API in a container exits with code 139 and no log | Started without configuration (no connection string or JWT key). Expected for a config-less start; use `up`, which supplies the settings. |
+| API in a container exits with code 139 and no log | Started without configuration (no connection string or JWT key). Observed in CI and on Docker Desktop for a config-less start; use `up`, which supplies the settings. |
 | Windows: "LF will be replaced by CRLF" warnings | Harmless Git line-ending notices. Scripts are Node, so line endings do not break them. |
-| Windows: a program is blocked, error `0x800711C7`, or `dotnet`/Playwright binaries are refused | **Smart App Control** blocks unsigned binaries. Turn it off (Windows Security > App & browser control > Smart App Control; it cannot be re-enabled without reinstalling Windows) or run the tests in Docker/WSL. |
+| Windows: a program is blocked, error `0x800711C7`, or `dotnet`/Playwright binaries are refused | **Smart App Control** blocks unsigned binaries. Prefer running the tests in Docker/WSL. Turning it off (Windows Security > App & browser control > Smart App Control) lowers protection, and on some Windows builds it cannot be switched back on without reinstalling Windows. |
 | `reset --yes` and `down -v` seem to lose data | They delete the deployment volumes by design. Back up first (above). |
 
 ## Contributing
 
-- Work on a feature branch (`feature/...`, `phase-N-...`); `main` is changed only after review. Plans and specs live
+Conventions used so far in this repository (not formal rules; the maintainer may change them):
+
+- Work on a feature branch (`feature/...`, `phase-N-...`); `main` is changed after review. Plans and specs live
   under `docs/superpowers/`; architecture decisions under `docs/ARCHITECTURE_DECISIONS/`.
 - Commit messages follow `type(scope): summary` (`feat`, `fix`, `docs`, `ci`, `test`, `chore`) and, for work done with
   Claude Code, end with the trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
@@ -395,4 +397,4 @@ problems privately to the maintainer, not in a public issue. Details: [docs/SECU
 
 ## License
 
-No license has been chosen yet; until one is added, all rights are reserved by the author.
+There is no license file yet; ask the author before reusing the code.
