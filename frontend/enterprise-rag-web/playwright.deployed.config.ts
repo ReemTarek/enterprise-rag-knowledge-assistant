@@ -24,7 +24,9 @@ export default defineConfig({
   use: {
     baseURL: (process.env['E2E_BASE_URL'] || 'http://localhost:8080').replace(/\/$/, ''),
     locale: 'en-US',
-    trace: 'retain-on-failure',
+    // Off on purpose: traces record fill() values, i.e. the admin passwords of the deployed stack. Never upload this
+    // project's report/results as CI artifacts.
+    trace: 'off',
     screenshot: 'only-on-failure',
   },
   projects: [{ name: 'deployed', use: { ...devices['Desktop Chrome'] } }],

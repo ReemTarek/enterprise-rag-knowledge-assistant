@@ -131,6 +131,9 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   committed files contain variable references only; images contain no credentials; container logs were checked to
   contain none of the generated values. Secrets are environment variables, so `docker inspect` shows them to anyone
   with Docker access (equivalent to host root).
+- Placeholder secrets are refused: `scripts/deploy-local.mjs up` rejects `.env.example` values (`CHANGE_ME` or equal to
+  the example) for the SA password, JWT key and seed password, and the API's `JwtOptions` validation fails startup when
+  `Jwt:SigningKey` contains `CHANGE_ME` (a published key would allow token forgery), independent of how it is deployed.
 - Production rate limits and lockout apply (`RateLimit__*` is not set). No TLS/HSTS in this profile: a TLS proxy in front
   is required before exposing it beyond loopback.
 

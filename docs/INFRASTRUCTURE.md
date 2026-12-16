@@ -214,9 +214,18 @@ empty volumes with cached images 16-17 s; with `--build` and cached layers (only
 
 ### `.env` (git-ignored; `.env.example` documents every key)
 
-`node scripts/deploy-local.mjs env` creates `.env` with CSPRNG values, or appends only the keys that are missing (an
-existing value is never changed or reordered), with mode 600 where the OS supports it, and validates it (also before
-every `up`). Generated passwords use letters, digits, `-` and `_` only (safe in the connection string, in Compose
+`node scripts/deploy-local.mjs env` creates `.env` with CSPRNG values (exclusive create, mode 600 where the OS supports
+it), or updates an existing one in place: missing keys are appended and **placeholder secrets** (`MSSQL_SA_PASSWORD`,
+`JWT_SIGNING_KEY`, `SEED_ADMIN_PASSWORD` containing `CHANGE_ME` in any case, or equal to the `.env.example` value) are
+replaced; every other line, comment and value stays as it is. `up` adds missing keys but never replaces anything: it
+**refuses** placeholder secrets (a copied `.env.example` would otherwise deploy with a publicly known JWT key and
+passwords) and names the key and the fix (`env`). Validation (before every `up`): SA password at least 8 characters
+with 3 of upper/lower/digit/symbol (SQL Server would otherwise restart in a loop) and none of `$`, backtick, `"`, `'`,
+`\`, `;` or whitespace; JWT key at least 32 bytes; admin password 12-128 characters with upper/lower/digit; JWT key and
+admin password without `$`, backtick, `"`, `'`, `\` or whitespace. Self-tests: `node --test scripts/deploy-local.test.mjs`
+(also run by the frontend `npm run lint` via `test:deploy-helper`). Defence in depth: the API refuses to start when
+`Jwt:SigningKey` contains `CHANGE_ME`. If `env` replaces `MSSQL_SA_PASSWORD` after a database volume was created, that
+volume keeps the old password: `reset --yes` it. Generated passwords use letters, digits, `-` and `_` only (safe in the connection string, in Compose
 interpolation and in shells) and always contain upper, lower, digit and symbol.
 
 | Variable | Default / generated | Used as |

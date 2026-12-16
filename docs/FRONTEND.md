@@ -271,7 +271,8 @@ dependencies), install the .NET SDK from `global.json` inside it, export `E2E_SQ
 `docs/INFRASTRUCTURE.md` "Deployment") through its single published origin, with **production** settings (rate limits
 10 logins/min per client IP, lockout after 5 failures, strict CSP from nginx). It has its own config
 `playwright.deployed.config.ts` (project `deployed`, 1 worker, **no retries**, no `webServer`, no global setup;
-reports in `playwright-report-deployed/`, `test-results-deployed/`, both git-ignored) and is excluded from
+reports in `playwright-report-deployed/`, `test-results-deployed/`, both git-ignored; tracing is **off** because traces
+record the typed admin passwords - never upload these folders as CI artifacts) and is excluded from
 `npm run e2e` (`testIgnore` in `playwright.config.ts`).
 
 - Run: `node scripts/deploy-local.mjs up`, then `node scripts/deploy-local.mjs smoke` (from the repo root; reads
@@ -287,7 +288,7 @@ reports in `playwright-report-deployed/`, `test-results-deployed/`, both git-ign
   Playwright process and in the git-ignored `e2e/.auth/deployed-admin.json` (bound to URL + email), never in `.env`
   and never printed. Later runs sign in with it (no forced change); after `deploy-local.mjs reset --yes` it is rejected
   once (401) and the seed flow runs again. If the file is lost after the change, set `E2E_ADMIN_NEW_PASSWORD` or reset
-  the stack. Each run leaves one knowledge base (`0 Deployed smoke <n>`, newest sorts first).
+  the stack. `E2E_ADMIN_NEW_PASSWORD` always wins over the saved file, so a stale override makes the run fail (unset it). Each run leaves one knowledge base (`0 Deployed smoke <n>`, newest sorts first).
 - **Login budget** (production limit 10/min): first run 3 (seed sign-in, password change, second-context sign-in),
   later runs 2, first run after a reset 4. Three consecutive runs stay under the limit.
 
