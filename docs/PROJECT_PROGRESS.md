@@ -36,7 +36,9 @@ Phase 2a (backend) is merged on main; Phase 1 was completed earlier.
   before the suite - `dotnet ef` NETSDK1004 on a fresh clone (no restore), reproduced locally and fixed in a630dd4;
   https://github.com/ReemTarek/enterprise-rag-knowledge-assistant/actions/runs/46034213586 (a630dd4): build-test,
   frontend and e2e all **success** (e2e job 3 min 20 s: stack ready after ~43 s, suite 77 s, no failed or retried test -
-  the test-results artifact stayed empty).
+  the test-results artifact stayed empty);
+  https://github.com/ReemTarek/enterprise-rag-knowledge-assistant/actions/runs/46037311989 (6282599, final code head
+  after the review fixes): build-test, frontend and e2e (56 tests, no `fixme`) all **success**.
 
 ### Phase 2b (branch `phase-2b-angular-shell`, `git log --oneline main..HEAD`)
 - 99e9794 docs: Phase 2b implementation plan
