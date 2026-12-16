@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261118191226_AddIdentityAndKnowledgeBases";
+    public override string LastMigrationId => "20261216172245_AddDocuments";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -61,6 +61,140 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("OccurredAt");
 
                 b.ToTable("AuditLogs");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid?>("CurrentVersionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("DeletedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<bool>("IsDeleted")
+                    .HasColumnType("bit");
+
+                b.Property<Guid>("KnowledgeBaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("NextVersionNumber")
+                    .HasColumnType("int");
+
+                b.Property<byte[]>("RowVersion")
+                    .IsConcurrencyToken()
+                    .IsRequired()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("nvarchar(255)");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("KnowledgeBaseId", "IsDeleted", "UpdatedAt")
+                    .IsDescending(false, false, true);
+
+                b.ToTable("Documents");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Documents.DocumentVersion", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ContentType")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("nvarchar(128)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid>("DocumentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ErrorCode")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("FileType")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("KnowledgeBaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("OriginalFileName")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("nvarchar(255)");
+
+                b.Property<byte[]>("RowVersion")
+                    .IsConcurrencyToken()
+                    .IsRequired()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.Property<string>("Sha256")
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("char(64)")
+                    .IsFixedLength();
+
+                b.Property<long?>("SizeBytes")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("Status")
+                    .HasColumnType("int");
+
+                b.Property<string>("StorageKey")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("nvarchar(512)");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("VersionNumber")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DocumentId", "VersionNumber")
+                    .IsUnique();
+
+                b.HasIndex("KnowledgeBaseId", "Sha256")
+                    .IsUnique()
+                    .HasDatabaseName("IX_DocumentVersions_KnowledgeBaseId_Sha256")
+                    .HasFilter("[Status] = 2 AND [Sha256] IS NOT NULL");
+
+                b.ToTable("DocumentVersions");
             });
 
         modelBuilder.Entity("EnterpriseRag.Domain.Identity.RefreshToken", b =>
@@ -243,6 +377,24 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("KnowledgeBaseUsers");
             });
 
+        modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.KnowledgeBases.KnowledgeBase", null)
+                    .WithMany()
+                    .HasForeignKey("KnowledgeBaseId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Documents.DocumentVersion", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.Documents.Document", null)
+                    .WithMany("Versions")
+                    .HasForeignKey("DocumentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("EnterpriseRag.Domain.Identity.RefreshToken", b =>
             {
                 b.HasOne("EnterpriseRag.Domain.Identity.User", null)
@@ -265,6 +417,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>
+            {
+                b.Navigation("Versions");
             });
 
         modelBuilder.Entity("EnterpriseRag.Domain.KnowledgeBases.KnowledgeBase", b =>

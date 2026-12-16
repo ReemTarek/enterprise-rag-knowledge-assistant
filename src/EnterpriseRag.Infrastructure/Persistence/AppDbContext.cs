@@ -1,6 +1,7 @@
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.KnowledgeBases;
 using EnterpriseRag.Infrastructure.Persistence.Configurations;
@@ -25,6 +26,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
+    public DbSet<Document> Documents => Set<Document>();
+
+    public DbSet<DocumentVersion> DocumentVersions => Set<DocumentVersion>();
+
     IQueryable<User> IAppDbContext.Users => Users;
 
     // The port promises whole aggregates: members are always loaded (and membership predicates translate to SQL).
@@ -34,9 +39,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     IQueryable<AuditLog> IAppDbContext.AuditLogs => AuditLogs;
 
+    // Whole aggregates (versions always loaded); the soft-delete filter applies.
+    IQueryable<Document> IAppDbContext.Documents => Documents.Include(d => d.Versions);
+
+    // Purge only: bypasses the soft-delete filter.
+    IQueryable<Document> IAppDbContext.AllDocuments => Documents.IgnoreQueryFilters().Include(d => d.Versions);
+
     void IAppDbContext.Add<T>(T entity) => Set<T>().Add(entity);
 
+    void IAppDbContext.Remove<T>(T entity) => Set<T>().Remove(entity);
+
     private const string StaleMessage = "The record was modified by another request. Reload it and try again.";
+
+    public const string DuplicateDocumentContentMessage = "A document with the same content already exists in this knowledge base.";
 
     // Entities whose row version the CLIENT supplied (If-Match). Only their concurrency failures are 412s.
     private readonly HashSet<object> _clientPreconditioned = new(ReferenceEqualityComparer.Instance);
@@ -46,16 +61,24 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     /// a stale precondition could otherwise pass), then makes it the original value so a change committed between
     /// load and save is caught by the UPDATE's WHERE clause. Either way: <see cref="ConcurrencyConflictException"/>.
     /// </summary>
-    public void SetExpectedRowVersion(KnowledgeBase knowledgeBase, byte[] rowVersion)
+    public void SetExpectedRowVersion(KnowledgeBase knowledgeBase, byte[] rowVersion) =>
+        SetExpectedRowVersion(knowledgeBase, nameof(KnowledgeBase.RowVersion), rowVersion);
+
+    /// <inheritdoc cref="SetExpectedRowVersion(KnowledgeBase, byte[])"/>
+    public void SetExpectedRowVersion(Document document, byte[] rowVersion) =>
+        SetExpectedRowVersion(document, nameof(Document.RowVersion), rowVersion);
+
+    private void SetExpectedRowVersion<TEntity>(TEntity entity, string propertyName, byte[] rowVersion)
+        where TEntity : class
     {
-        var property = Entry(knowledgeBase).Property(k => k.RowVersion);
+        var property = Entry(entity).Property<byte[]>(propertyName);
         if (!property.OriginalValue.AsSpan().SequenceEqual(rowVersion))
         {
             throw new ConcurrencyConflictException(StaleMessage);
         }
 
         property.OriginalValue = rowVersion;
-        _clientPreconditioned.Add(knowledgeBase);
+        _clientPreconditioned.Add(entity);
     }
 
     /// <summary>
@@ -87,9 +110,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             ChangeTracker.Clear();
             _clientPreconditioned.Clear();
-            throw new ConflictException(sql.Message.Contains(UserConfiguration.EmailIndexName, StringComparison.Ordinal)
-                ? "A user with this email address already exists."
-                : "The record conflicts with an existing record.");
+            throw new ConflictException(
+                sql.Message.Contains(UserConfiguration.EmailIndexName, StringComparison.Ordinal)
+                    ? "A user with this email address already exists."
+                    : sql.Message.Contains(DocumentVersionConfiguration.ActiveHashIndexName, StringComparison.Ordinal)
+                        ? DuplicateDocumentContentMessage
+                        : "The record conflicts with an existing record.");
         }
     }
 
