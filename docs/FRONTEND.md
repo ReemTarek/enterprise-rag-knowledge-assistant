@@ -1,5 +1,7 @@
 # Frontend (Angular client)
 
+Setup, run and test commands for the whole repository are in the root [README](../README.md).
+
 ## Purpose
 `frontend/enterprise-rag-web` is the browser client of Enterprise RAG. Phase 2b delivers the shell and everything the
 Phase 2a API offers: sign-in, forced password change, knowledge bases with membership, admin user management, and
@@ -391,7 +393,7 @@ works on `http://localhost` in browsers (localhost is treated as a secure contex
 so pass it by hand (`-H "Cookie: refresh_token=..."`).
 
 ## Known limitations
-- The CSP header is not yet sent by any server (verified only by the \`@prod\` E2E spec; the web server sets it in Phase 11).
+- The CSP header is sent by the nginx `web` container of the Compose `deploy` stack (verified by the deployed smoke test), not by the Angular dev server; on the production build it is checked by the `@prod` E2E spec.
 - The Material Symbols font file is the full ligature set (325 kB), not a subset of the icons used (see "Fonts and icons").
 - `restoreSession` gives up after 5 s. If the refresh actually succeeded on the server after the client stopped
   waiting, the cookie was rotated but the browser may not have stored the new one (the request was cancelled); the

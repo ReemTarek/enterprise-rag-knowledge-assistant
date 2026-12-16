@@ -1,5 +1,8 @@
 # Infrastructure
 
+Start with the root [README](../README.md) (quick start, development setup, tests, troubleshooting); this document is the
+reference for Compose, configuration and deployment. Decision record: ADR 0006.
+
 ## Local environment (Docker Compose)
 
 `docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the service
@@ -326,8 +329,9 @@ equals root on the host anyway.
   another proxy the API would see that proxy's address as the client: configure nginx `real_ip` (`set_real_ip_from
   <proxy>`, `real_ip_header X-Forwarded-For`) for the outer proxy first, otherwise every client shares one rate-limit
   bucket. Also set `X-Forwarded-Proto` correctly in the outer proxy.
-- **Backups**: none automated. The database is the `enterprise-rag_db-data` volume (a verified
-  `sqlcmd BACKUP DATABASE` procedure is still to be documented); `reset --yes` deletes it irrevocably.
+- **Backups**: none automated. The database is the `enterprise-rag_db-data` volume; a manual `sqlcmd BACKUP DATABASE` /
+  `RESTORE` procedure (verified, bash and PowerShell) is in the README section "Data, backup, restore, upgrades, logs";
+  `reset --yes` deletes the volume irrevocably.
 - **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
 - Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
 - Ollama/Qdrant are not part of the stack yet (AI phases; Ollama will be reached on the host via
