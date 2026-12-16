@@ -2,7 +2,7 @@ import { DestroyRef, Injectable, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatPaginatorIntl } from '@angular/material/paginator';
 import { TranslocoService } from '@jsverse/transloco';
-import { filter, merge } from 'rxjs';
+import { EMPTY, catchError, switchMap } from 'rxjs';
 
 /** Paginator labels from the active Transloco language (provide per component: `{ provide: MatPaginatorIntl, useClass: ... }`). */
 @Injectable()
@@ -14,11 +14,13 @@ export class TranslatedPaginatorIntl extends MatPaginatorIntl {
     this.update();
     // Provided per component: the injector's DestroyRef is the host's, so the subscription to the root
     // TranslocoService ends with the page instead of leaking one listener per visit.
-    merge(
-      this.transloco.langChanges$,
-      this.transloco.events$.pipe(filter((e) => e.type === 'translationLoadSuccess')),
-    )
-      .pipe(takeUntilDestroyed(inject(DestroyRef)))
+    // A language switch emits before its file is loaded; translating then would log "Missing translation" and show
+    // keys, so wait for the file (load() is cached/instant for languages that are already loaded).
+    this.transloco.langChanges$
+      .pipe(
+        switchMap((lang) => this.transloco.load(lang).pipe(catchError(() => EMPTY))),
+        takeUntilDestroyed(inject(DestroyRef)),
+      )
       .subscribe(() => this.update());
   }
 

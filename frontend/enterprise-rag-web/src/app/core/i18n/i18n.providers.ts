@@ -1,8 +1,13 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject, isDevMode } from '@angular/core';
-import { Translation, TranslocoLoader, provideTransloco } from '@jsverse/transloco';
-import { Observable } from 'rxjs';
-import { SUPPORTED_LANGUAGES } from './language.service';
+import { Injectable, inject, isDevMode, provideAppInitializer } from '@angular/core';
+import {
+  Translation,
+  TranslocoLoader,
+  TranslocoService,
+  provideTransloco,
+} from '@jsverse/transloco';
+import { Observable, firstValueFrom, timeout } from 'rxjs';
+import { LanguageService, SUPPORTED_LANGUAGES } from './language.service';
 
 @Injectable({ providedIn: 'root' })
 export class TranslocoHttpLoader implements TranslocoLoader {
@@ -24,4 +29,25 @@ export const provideI18n = () =>
       prodMode: !isDevMode(),
     },
     loader: TranslocoHttpLoader,
+  });
+
+/** Upper bound for the first language file; a dead server must not block start-up (the app then renders keys). */
+export const PRELOAD_TIMEOUT_MS = 5000;
+
+/**
+ * Loads the active language before the first render. Without it, components created at start-up (e.g. the paginator
+ * intl) translate before the file arrived: "Missing translation" warnings and untranslated first labels.
+ * Never errors: on a failed or slow load the app starts anyway (Transloco retries when a language is requested again).
+ */
+export const provideI18nPreload = () =>
+  provideAppInitializer(async () => {
+    inject(LanguageService).init();
+    const transloco = inject(TranslocoService);
+    try {
+      await firstValueFrom(
+        transloco.load(transloco.getActiveLang()).pipe(timeout({ first: PRELOAD_TIMEOUT_MS })),
+      );
+    } catch {
+      // Offline/slow/failed: start up without translations rather than hang.
+    }
   });

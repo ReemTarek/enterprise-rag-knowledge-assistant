@@ -50,19 +50,34 @@ design forbids tokens in web storage.
 - Every new user-visible string must be added to three files; CI fails otherwise.
 - The initial bundle is about 547 kB raw / 132 kB transfer, the baseline for Angular + Material + Transloco with every
   feature lazy; the initial warning budget is 600 kB (error 1 MB) and is revisited when exceeded.
-- The built `index.html` has an inline script (critical-CSS loader) and inline styles, and fonts come from Google (see
-  "Decision recorded" below).
+- (Phase 2b state, resolved in Phase 3 Task 1: the built `index.html` had an inline script (critical-CSS loader) and fonts
+  came from Google; see "Implemented" below.)
 
-## Decision recorded: self-hosted fonts, no inline loader script
-The app currently depends on Google Fonts at runtime (`fonts.googleapis.com` / `fonts.gstatic.com` for Roboto and
-Material Symbols) and at build time (the production build inlines the Google Fonts CSS), and the production
-`index.html` contains an inline critical-CSS loader script. GDPR (German users; the visitor's IP goes to Google), a
-strict CSP (`script-src 'self'`, `font-src 'self'`), PWA/offline use and Arabic glyph coverage all require self-hosting:
-`@fontsource/roboto`, `material-symbols` and optionally Noto Sans Arabic from npm; remove the Google `<link>`s; set
-`optimization.styles.inlineCritical: false` and `optimization.fonts: false`; and call
-`MatIconRegistry.setDefaultFontSetClass('material-symbols-outlined', 'mat-ligature-font')`. This is the **first task of
-Phase 3 and must be done before any non-dev deployment**; it is not implemented in Phase 2b. Details in
-`docs/FRONTEND.md`.
+## Implemented: self-hosted fonts, no inline loader script (Phase 3 Task 1, 2026-12-16)
+Decision (recorded in Phase 2b): the app depended on Google Fonts at runtime and build time and the production
+`index.html` carried an inline critical-CSS loader script; GDPR (visitor IP to Google), a strict CSP
+(`script-src 'self'`, `font-src 'self'`), offline use and Arabic glyph coverage required self-hosting.
+
+Implemented as decided, with these specifics:
+- Fonts from npm, woff2 only: `@fontsource/roboto` (300/400/500, latin + latin-ext), `@fontsource/noto-sans-arabic`
+  (400/500/700, arabic) and `@fontsource/material-symbols-outlined` (400, latin). All SIL OFL 1.1; the licence texts ship in
+  `public/third-party-font-licenses.txt`. The `material-symbols` package (Apache 2.0) was rejected: its Outlined font is
+  4.0 MB (variable) against 325 kB for the fontsource static file with the same ligatures.
+- Google `<link>`s removed from `index.html`; production `optimization` is `{ scripts: true, styles: { minify: true,
+  inlineCritical: false }, fonts: false }`; `MatIconRegistry.setDefaultFontSetClass('material-symbols-outlined',
+  'mat-ligature-font')` in an app initializer.
+- Also in this task: an app initializer preloads the active translation file before the first render (fixes the
+  start-up "Missing translation for 'kb.paginator.*'" warnings).
+- Enforcement: `npm run check:build-csp` (CI `frontend` job) fails on any inline `<script>` or external origin in the
+  build, and `e2e/csp.spec.ts` runs the real flows against the **production build** under the strict policy with zero
+  `securitypolicyviolation` events (the dev server cannot satisfy a strict CSP: Vite HMR; see docs/FRONTEND.md).
+
+Consequences: initial bundle 549.16 -> 555.54 kB raw (133.71 kB transfer; +6 kB of `@font-face` CSS, still below the
+600 kB warning); about 595 kB of font files are served separately (icon font 325.5 kB, Roboto 6 files of 15-22 kB, Noto
+Sans Arabic 3 files of 49-53 kB; the browser fetches only what the shown characters need). The build no longer needs
+internet access. `npm run e2e` now builds the app and serves it (second Playwright webServer, about 10 s extra). The
+icon font is the full ligature set, not a subset; subsetting to the used icons would need a font toolchain and is left
+as an optimisation. The CSP header itself is still to be set by the web server (Phase 11).
 - Authorization stays on the server; client guards (`adminGuard`, `mustChangeGuard`) are usability only.
 - No native-speaker review of Arabic and German has been done.
 

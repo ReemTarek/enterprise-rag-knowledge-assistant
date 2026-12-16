@@ -1,6 +1,14 @@
 # Project Progress
 
 ## Current phase
+**Phase 3 (documents) in progress on branch `phase-3-documents`; Task 1 done** (self-hosted fonts, CSP-friendly
+build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
+Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
+(`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new
+`e2e/csp.spec.ts` (strict CSP, no external requests, glyph checks) against the production build in the `chromium-prod`
+project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Phase 2b below is complete and still
+pending merge approval.
+
 Phase 2b (Angular client shell) is complete on branch `phase-2b-angular-shell`, including the Phase 2b hardening
 (real-browser defects fixed, full-stack Playwright E2E suite, CI `e2e` job; plan
 `docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Pending merge approval.** CI on GitHub runs
@@ -72,7 +80,7 @@ Fixed in the final-review wave (moved from known issues):
   while pending (was T5 item 6).
 - I5 user picker: a short query cancels the in-flight search; failed searches show `userPicker.error` (was T5 item 2).
 - I6 initial warning budget 600 kB with the reason in FRONTEND.md "Bundle and budget"; no build warning (was T5 item 1).
-- I7 decision recorded (ADR 0005, FRONTEND.md): self-host fonts, drop the inline loader script - first task of Phase 3.
+- I7 decision recorded (ADR 0005, FRONTEND.md): self-host fonts, drop the inline loader script - implemented in Phase 3 Task 1.
 - I8 tests: `RestoreSession_MustChange_SetsFlag` and real-router `MustChange_AfterRestoreSession_LandsOnChangePassword`.
 - I9 docs corrected (locale data registration, guard wording, guard test counts, PROBLEM_TYPES drift check now reads
   `ProblemTypes.cs` via `scripts/problem-types-sync.test.mjs`).
@@ -204,8 +212,8 @@ Earlier verification (f58691b): 362 tests (Domain 16, Application 90, Architectu
 ## Pending work
 - Phase 2b merge approval (final review, its fix wave and the hardening plan are done; CI green with backend, frontend
   and e2e jobs; Phase 2a is merged). Gate: the user's merge decision.
-- First task of Phase 3 (before any non-dev deployment): self-host fonts and remove the inline loader script (ADR 0005
-  "Decision recorded").
+- Done (Phase 3 Task 1): fonts self-hosted, inline loader script removed (ADR 0005 "Implemented"). Still open before any
+  non-dev deployment: send the CSP header from the web server (Phase 11).
 
 Plan items for Phase 2b/3 (from the final review):
 - I6: a knowledge base whose owners are all deactivated is unmanageable (no admin back door). Decide: an admin
@@ -220,8 +228,8 @@ Phase 2b (client; deferred minor findings from per-task reviews, grouped by task
 - Overall: the UI click-through is now automated by the E2E suite (screen-reader speech is approximated by axe and
   accessible-name locators, not verified); D6 deferred; Arabic and
   German texts have no native-speaker review; `Retry-After` is not surfaced (generic 429 text); leaving a knowledge base
-  and admin assign-owner do not exist server-side (I6, M9 above; plan with Phase 3); CSP not applied and fonts still
-  from Google (decided: self-host as the first Phase 3 task); sign-out while the API is unreachable leaves the refresh
+  and admin assign-owner do not exist server-side (I6, M9 above; plan with Phase 3); CSP header not yet sent by a
+  server (fonts self-hosted since Phase 3 Task 1); sign-out while the API is unreachable leaves the refresh
   cookie valid until expiry (documented in FRONTEND.md "Known limitations").
 - T1: make strict/strictTemplates explicit in tsconfig; stale .vscode/launch.json ng-test entry
   (Karma); comment on guard false positives; doc stray blank line / "Node 26 used locally"; index.html default title.
@@ -300,5 +308,5 @@ Deferred Phase 2a findings (from per-task reviews; items fixed in the final wave
 
 ## Next task
 1. Phase 2b: merge decision.
-2. Phase 3 plan: first task self-hosted fonts / no inline loader script (ADR 0005); then documents - upload, S3/local
+2. Phase 3: Task 1 (self-hosted fonts / CSP-friendly build) done; next the documents tasks - upload, S3/local
    storage, versions, lifecycle + UI (include leave-KB and admin assign-owner).
