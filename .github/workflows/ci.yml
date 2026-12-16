@@ -304,7 +304,7 @@ jobs:
           docker run --rm -e ASPNETCORE_ENVIRONMENT=Production enterprise-rag-api:local > "$RUNNER_TEMP/noconfig.txt" 2>&1
           code=$?
           echo "config-less API container exit code: $code"
-          echo "exception type: $(grep -m1 -oE '[A-Za-z]+(\.[A-Za-z]+)*Exception' "$RUNNER_TEMP/noconfig.txt" || echo none)"
+          echo "exception type: $(grep -m1 -oE '[A-Za-z]+(\.[A-Za-z]+)*Exception' "$RUNNER_TEMP/noconfig.txt" | head -n 1)"
           rm -f "$RUNNER_TEMP/noconfig.txt"
 
       - name: Deployed smoke test
