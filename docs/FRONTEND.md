@@ -187,6 +187,7 @@ over the file:
 | Variable | Default | Meaning |
 |---|---|---|
 | `E2E_BASE_URL` | `http://localhost:4200` | Angular dev server (the app and, via the proxy, `/api` and `/health`) |
+| `E2E_PROD_PORT` | `4300` | production-build server for the `chromium-prod` project (`scripts/serve-dist.mjs`) |
 | `E2E_API_URL` | `http://127.0.0.1:5180` | API, used for the readiness check (and the port `e2e-stack` binds) |
 | `E2E_ADMIN_EMAIL` | `admin@e2e.test` | seeded E2E admin |
 | `E2E_ADMIN_PASSWORD` | generated | seed password (`Seed__AdminPassword`) |
@@ -265,6 +266,10 @@ dependencies), install the .NET SDK from `global.json` inside it, export `E2E_SQ
 `node scripts/e2e-stack.mjs --ci &` and `CI=true npm run e2e`.
 
 ## Bundle and budget
+Phase 3 Task 1 (self-hosted fonts): initial 555.54 kB raw / 133.71 kB transfer (main 541.09 kB + styles 14.45 kB; before:
+549.16 / 132.74 kB with main 540.77 + styles 8.39); the extra 6 kB is the \`@font-face\` rules. No budget warning. Font files
+(about 595 kB in \`media/\`, 10 woff2 files; the icon font is 325.5 kB) are not part of the initial budget.
+
 Production build (final-review fix wave): initial 547.61 kB raw / 132.31 kB transfer (main 539.57 kB + styles
 8.04 kB). Lazy chunks (raw): 84.60, kb-detail 82.34, 73.85, 73.79, users 49.46, 44.80, settings 24.22, 21.05,
 kb-list 11.29, change-password 6.85, login 4.59 kB and smaller ones (20 lazy chunks in total).
@@ -277,50 +282,78 @@ eager `Shell` (toolbar, menu, language switcher). A warning that is always on hi
 sits just above the baseline. Revisit when the initial bundle exceeds 600 kB: look first at what entered the main chunk
 (`ng build --stats-json`), then consider making more of the shell lazy.
 
-## Decision recorded: self-host fonts, no inline loader script (first task of Phase 3; not implemented yet)
-Current state: the app depends on Google Fonts **at runtime** (`index.html` links `fonts.googleapis.com` for Roboto and
-Material Symbols Outlined; the font files come from `fonts.gstatic.com`) and **at build time** (the production build
-downloads and inlines the Google Fonts CSS, so `ng build` needs internet access). The production `index.html` also
-contains an **inline critical-CSS loader script** (Beasties, `optimization.styles.inlineCritical`).
+## Fonts and icons (self-hosted, implemented in Phase 3 Task 1, 2026-12-16)
+Nothing is loaded from a third party at runtime or at build time (GDPR: no visitor IP to Google; strict CSP; offline/PWA
+ready; Arabic glyph coverage). Packages (npm, versions locked in `package-lock.json`), all woff2 only, emitted by the
+Angular build into `dist/.../media/` with content hashes; `src/styles/_fonts.scss` declares the `@font-face` rules
+(`font-display: swap`, `unicode-range` from fontsource so the browser fetches only the files for characters on screen):
 
-Why it must change: GDPR (German users: loading Google Fonts from Google's servers transmits the visitor's IP address
-to a third party without consent), a strict CSP (`script-src 'self'`, `font-src 'self'`, no third-party origins),
-PWA/offline use, and Arabic glyph coverage (Roboto has no Arabic glyphs; today Arabic text falls back to whatever system
-font the browser picks).
+| Package | Used for | Files shipped (raw) | Licence |
+|---|---|---|---|
+| `@fontsource/roboto` 5.3.1 | Latin text, weights 300/400/500, subsets `latin` + `latin-ext` (German umlauts, accents) | 6 files, 15-22 kB each | SIL OFL 1.1 (package `LICENSE`: "The Roboto Project Authors") |
+| `@fontsource/noto-sans-arabic` 5.3.1 | Arabic text, weights 400/500/700, subset `arabic` | 3 files, 49-53 kB each | SIL OFL 1.1 (Noto Project Authors) |
+| `@fontsource/material-symbols-outlined` 5.3.13 | icon ligatures (`<mat-icon>menu</mat-icon>`), weight 400, subset `latin` | 1 file, 325.5 kB | SIL OFL 1.1 (Google) |
 
-Decision (to be implemented as the **first task of Phase 3, and in any case before any non-dev deployment**):
-- self-host fonts from npm: `@fontsource/roboto` (300/400/500) and `material-symbols` (outlined), optionally
-  `@fontsource/noto-sans-arabic` with a `:lang(ar)` / `[dir=rtl]` font stack;
-- remove the Google `<link rel="preconnect">` and stylesheet `<link>`s from `src/index.html`;
-- in `angular.json` production: `"optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": false }`
-  (no inline loader script, no build-time font download);
-- register the ligature font class for `mat-icon`:
-  `MatIconRegistry.setDefaultFontSetClass('material-symbols-outlined', 'mat-ligature-font')`;
-- then verify: no request to a Google host in devtools, no inline `<script>` in `dist/.../index.html`, icons and
-  Arabic text render, and re-measure the bundle/budget (font CSS moves into `styles`).
+The OFL permits bundling and redistribution with software (the font must not be sold on its own); the licence texts are
+in each package's `LICENSE`; their concatenation is shipped with the app as `public/third-party-font-licenses.txt`
+(served at `/third-party-font-licenses.txt`; the CSS-imported fonts are not listed in `3rdpartylicenses.txt`). Why
+`@fontsource/material-symbols-outlined` and not the `material-symbols` package (Apache 2.0): the latter ships the full
+variable font, 4.0 MB for Outlined alone; the fontsource static `latin` 400 file is 325 kB and carries the whole ligature
+set, which is the only part we use. Neither package can be subset to the icons actually used without a font toolchain
+(pyftsubset/glyphhanger; not part of this build); the 325 kB file is therefore accepted and recorded (a font
+file, not part of the initial JS/CSS budget; the browser downloads it once, hashed file name, cacheable forever). If the icon set
+stays small, a custom subset would shrink it to a few kB; revisit when transfer size matters.
 
-## Content-Security-Policy plan (applied at the web server in Phase 11; document only)
-Inspection of `dist/enterprise-rag-web/browser/index.html` (production build):
-- **One inline `<script>`** is emitted by Angular's critical-CSS inlining (Beasties): it flips the `media` attribute of
-  the deferred stylesheet. It violates `script-src 'self'`. Options: disable `inlineCritical` for the production
-  optimization (`"optimization": {"styles": {"inlineCritical": false}}`), or allow it by hash or nonce (a static hash is
-  fine because the script text is constant, but re-check it after Angular upgrades; a per-response nonce needs the
-  server to rewrite `index.html` and `ngCspNonce`). The main bundle is `<script type="module" src>` (same origin).
-- **Inline `<style>` blocks** exist (critical CSS, Material system tokens, and the Google Fonts CSS that the build inlines).
-  Material also sets inline styles at runtime. Use `style-src 'self' 'unsafe-inline'` (the practical baseline for
-  Angular Material), or nonces with `ngCspNonce` as a later hardening step.
-- **Google Fonts:** the build inlines the font CSS but the font files are loaded from `https://fonts.gstatic.com`, with
-  `preconnect` to `fonts.googleapis.com`. Decided: self-host and keep `font-src 'self'` (see "Decision recorded" above).
-- No `eval`, `new Function` or `unsafe-eval` is needed by the built bundle (no `eval(` found in `dist`).
+Font stack: `Roboto, 'Noto Sans Arabic', system-ui, sans-serif` (`styles.scss`, passed to `mat.theme` as plain and brand
+family). Noto Sans Arabic only has Arabic glyphs (its `unicode-range`), so Arabic characters (the `lang=ar` / `dir=rtl` UI)
+fall through to it per character while Latin names inside Arabic text stay Roboto; German uses Roboto `latin`/`latin-ext`.
+Icons: `MatIconRegistry.setDefaultFontSetClass('material-symbols-outlined', 'mat-ligature-font')` in `provideAppIcons()`
+(`core/icons/icons.providers.ts`, an app initializer); the `.material-symbols-outlined` class in `_fonts.scss` selects the
+font (`direction: ltr` so ligature names never shape right-to-left).
 
-Recommended header (adjust after the decisions above):
+Build settings (`angular.json`, production): `optimization: { scripts: true, styles: { minify: true, inlineCritical: false },
+fonts: false }` - no Beasties inline critical CSS and no inline loader `<script>`, no build-time Google Fonts fetch (the
+build works offline). `npm run check:build-csp` (`scripts/check-build-csp.mjs`, self-tested in
+`scripts/check-build-csp.test.mjs`, run in the CI `frontend` job after `npm run build`) fails if `dist/.../index.html` has
+an inline `<script>`, an inline event handler or an external origin URL, or if the emitted CSS references one.
+
+Add a font weight/subset: add an `@font-face` block in `_fonts.scss` (copy the `unicode-range` from the package's
+`unicode.json`), keep woff2 only, record the licence and size here.
+
+**Translation preload.** `provideI18nPreload()` (app initializer in `core/i18n/i18n.providers.ts`) runs
+`LanguageService.init()` and waits for `TranslocoService.load(activeLang)` (bounded to 5 s, never errors) before the first
+render. Before this, the paginator intl (created with the first KB list) translated before the language file arrived:
+dev-server "Missing translation for 'kb.paginator.*'" warnings and a flash of keys. `TranslatedPaginatorIntl` also waits for the file of a newly selected language before translating (a switch emits before
+the file is loaded). Unit tests: `AppInitializer_PreloadsActiveLanguage`,
+`PaginatorIntl_UsesPreloadedTranslations` (plus a guard test that the warning does occur without the preload).
+
+## Content-Security-Policy (policy decided and verified on the production build; set by the web server in Phase 11)
+The production build is CSP-clean (verified by `check:build-csp` and the `@prod` E2E spec):
+- **No inline `<script>`** (`inlineCritical: false`); the only script is `<script type="module" src>` (same origin). No
+  `eval`/`new Function`, so no `unsafe-eval` and no hashes/nonces are needed for scripts.
+- **Inline styles:** Angular Material sets inline `style` attributes at runtime, so `style-src 'self' 'unsafe-inline'` stays
+  (nonces with `ngCspNonce` are a possible later hardening step). The emitted CSS is an external file.
+- **Fonts:** self-hosted, `font-src 'self'`; no `preconnect` or third-party host anywhere.
+
+Recommended header (this exact string is asserted by `e2e/csp.spec.ts`):
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self';
-  frame-ancestors 'none'; form-action 'self'
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self';
+  img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 ```
-plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`. Verify in a real browser
-(console CSP violations) before rollout.
+plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+
+**How the CSP is tested.** `e2e/csp.spec.ts` (tag `@prod`) runs only in the Playwright project `chromium-prod`, against the
+**production build**: Playwright runs `npm run build && node scripts/serve-dist.mjs` (static files, SPA fallback, `/api`
+and `/health` proxied to the API on the same origin, no security headers of its own; port `E2E_PROD_PORT`, default 4300) and
+the spec adds the header itself with `page.route` on the document response (`route.fetch()` + `route.fulfill`), records
+`securitypolicyviolation` events in the page and walks sign-in -> KB list -> KB detail -> admin users -> Arabic. A guard test
+proves the policy is enforced (an injected inline script is blocked). Why the build and not the dev server: the dev server
+(Vite) injects its HMR client and websocket; under the same policy it produced dozens of console errors from `@vite/client`
+(failed HMR websocket), so it cannot be asserted clean and would not represent what ships. Other specs in the same file
+assert: no request to `fonts.googleapis.com`/`fonts.gstatic.com` or any non-localhost host (only same-origin `.woff2`
+font files), icons render as glyphs (computed family is Material Symbols Outlined, the ligature text is about 24 px wide
+instead of letters), and Noto Sans Arabic loads for Arabic text (screenshot attached to the test result).
+`npm run e2e` runs both projects with one command (it builds first, about 10 s extra); CI runs the same command.
 
 ## Dev proxy and why there is no CORS
 The API configures no CORS. `proxy.conf.json` makes the dev server forward `/api` and `/health` to
@@ -331,8 +364,8 @@ works on `http://localhost` in browsers (localhost is treated as a secure contex
 so pass it by hand (`-H "Cookie: refresh_token=..."`).
 
 ## Known limitations
-- CSP not yet applied; fonts are still loaded from Google and the production `index.html` has an inline loader script
-  (decided fix: first task of Phase 3, see "Decision recorded").
+- The CSP header is not yet sent by any server (verified only by the \`@prod\` E2E spec; the web server sets it in Phase 11).
+- The Material Symbols font file is the full ligature set (325 kB), not a subset of the icons used (see "Fonts and icons").
 - `restoreSession` gives up after 5 s. If the refresh actually succeeded on the server after the client stopped
   waiting, the cookie was rotated but the browser may not have stored the new one (the request was cancelled); the
   next refresh then presents a revoked token, the server treats it as reuse and revokes the family. Cost: one extra
