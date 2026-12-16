@@ -2,8 +2,8 @@
 # Build context: repository root.   docker build -f src/EnterpriseRag.Worker/Dockerfile -t enterprise-rag-worker:local .
 # Pinned base images: see the API Dockerfile. The Worker needs the aspnet image, not runtime: Serilog.AspNetCore pulls in the
 # Microsoft.AspNetCore.App framework (verified: on runtime:11.0 it exits 150 "framework not found").
-ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
-ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.1
 
 FROM ${SDK_IMAGE} AS build
 WORKDIR /src

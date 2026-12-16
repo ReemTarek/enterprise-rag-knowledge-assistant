@@ -3,8 +3,8 @@
 #
 # Pinned base images (verified on MCR 2026-12-16): SDK 11.0.101 satisfies global.json (11.0.100, rollForward latestFeature).
 # Bump the tag (and optionally append @sha256:<digest>) deliberately; do not use floating "latest".
-ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
-ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.1
 
 FROM ${SDK_IMAGE} AS build
 WORKDIR /src
@@ -41,5 +41,8 @@ USER $APP_UID
 EXPOSE 8080
 # No HEALTHCHECK here: the image has no curl/wget and adding one just for probing widens the attack surface.
 # The Compose file defines the healthcheck (GET /health/live and /health/ready on :8080).
+# Missing/invalid required config: the host logs the OptionsValidationException (stdout JSON + stderr) and the process
+# exits 139 (observed with/without DOTNET_EnableDiagnostics=0 and --ulimit core=0; the managed message is always printed).
+# Treat any non-zero exit as failure; do not rely on the exact code.
 # Runs with --read-only --tmpfs /tmp (nothing is written outside /tmp).
 ENTRYPOINT ["dotnet", "EnterpriseRag.API.dll"]

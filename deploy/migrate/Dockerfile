@@ -3,8 +3,8 @@
 # One-shot image that applies EF Core migrations using a self-contained EF bundle.
 # Usage: docker run --rm -e Database__ConnectionString="Server=...;..." enterprise-rag-migrate:local
 #   (the design-time factory reads Database__ConnectionString; `--connection "<cs>"` as an argument also works)
-ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
-ARG RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101
+ARG RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1
 
 FROM ${SDK_IMAGE} AS build
 WORKDIR /src
