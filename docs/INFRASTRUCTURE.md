@@ -133,6 +133,20 @@ value before any step ran. This is acceptable only because the container exists 
 not reachable from outside, and holds only generated test data. Never reuse that pattern for a real credential or
 server: use an encrypted repository/environment secret.
 
+A fourth job, `container-smoke` ("Container deployment smoke test", `needs: [build-test, frontend]`, 30-minute timeout),
+proves the shipped containers work together: `node scripts/deploy-local.mjs env` generates the deployment secrets inside
+the runner (CSPRNG, git-ignored `.env`), a step that prints only `::add-mask::` commands masks them, `deploy-local.mjs up`
+builds all four images from their Dockerfiles and starts db -> migrate -> api + worker -> web, and `deploy-local.mjs smoke`
+runs the deployed Playwright project (seed-admin sign-in, forced password change, second browser context, security
+headers, proxy allow-list) against the real nginx entry point. Always (even on failure): `docker compose --profile deploy
+ps` and the last 200 log lines of each service are printed, a step fails the job if any generated secret (or the rotated
+admin password) appears in those logs (it prints only the key name), and `reset --yes` removes containers and volumes.
+No layer cache is used (plain `compose build`; no registry, no `docker login`, nothing is pushed) to keep the job simple;
+the measured duration is recorded in `docs/PROJECT_PROGRESS.md`. A one-off informational step records the exit code of the
+API image started without configuration on native Linux (it must be non-zero; Docker Desktop showed 139).
+**No Playwright report or test results are uploaded for this project** (form fills and screenshots could show the admin
+passwords; traces are off); on failure only a text file with the container state and the service logs is kept (3 days).
+
 ## Frontend (dev)
 
 Prerequisites: Node >= 22.22.3 (24 or 26 also fine) and npm 11. From `frontend/enterprise-rag-web`:
