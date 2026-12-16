@@ -166,6 +166,13 @@ Start order: (1) Compose SQL and migrations (above), (2) the API, (3) `npm start
 Verified on 2026-11-23 with curl through the proxy (see `docs/PROJECT_PROGRESS.md`).
 
 
+## Reverse proxy and client IP
+The web image (nginx) proxies `/api/` and `/health/live|ready` to the API and sets `X-Forwarded-For $remote_addr` (replaced,
+never appended), `X-Real-IP` and `X-Forwarded-Proto`. The API ignores these unless `ForwardedHeaders__Enabled=true` with
+`ForwardedHeaders__KnownNetworks__N` / `__KnownProxies__N` naming the proxy; the Compose deploy profile uses the Docker
+private ranges `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. Without it every client shares one per-IP rate-limit
+bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11).
+
 ## Later
 
 The API Docker image and its Compose service arrive in Phase 11.

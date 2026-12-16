@@ -340,7 +340,7 @@ Recommended header (this exact string is asserted by `e2e/csp.spec.ts`):
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self';
   img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 ```
-plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 
 **How the CSP is tested.** `e2e/csp.spec.ts` (tag `@prod`) runs only in the Playwright project `chromium-prod`, against the
 **production build**: Playwright runs `npm run build && node scripts/serve-dist.mjs` (static files, SPA fallback, `/api`

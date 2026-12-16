@@ -37,8 +37,12 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
 - **Rate limits** (fixed window per client IP, 429 + `Retry-After`): `POST /api/auth/login` and
   `POST /api/auth/password` 10/min, sharing one bucket (both are password oracles);
   `POST /api/auth/refresh` and `POST /api/auth/logout` 30/min. The partition key is the connection's remote IP. Behind
-  a reverse proxy this needs `ForwardedHeaders` with a trusted-proxy list - Phase 11. `X-Forwarded-For` is never
-  read directly. The limits are configuration-bound (`RateLimit:LoginPermitsPerMinute` = 10,
+  a reverse proxy the real client IP comes from the opt-in `ForwardedHeaders` section (`Enabled` = false by default,
+  `KnownNetworks` CIDRs, `KnownProxies` IPs, `ForwardLimit` = 1; enabling requires at least one valid entry or startup
+  fails). `UseForwardedHeaders` runs first and honors `X-Forwarded-For`/`-Proto` only when the immediate peer is trusted;
+  from any other peer the header is ignored (no spoofing). nginx REPLACES `X-Forwarded-For` with `$remote_addr`. The
+  Compose deploy profile sets `ForwardedHeaders__Enabled=true` and `__KnownNetworks__0..2` = `172.16.0.0/12`,
+  `10.0.0.0/8`, `192.168.0.0/16` (Docker private ranges). `X-Forwarded-For` is never read directly. The limits are configuration-bound (`RateLimit:LoginPermitsPerMinute` = 10,
   `RateLimit:RefreshPermitsPerMinute` = 30, validated 1-100000) only so that the E2E environment can raise them (its
   browsers, workers and helpers share one IP; `scripts/e2e-stack.mjs` sets 1000/3000). **Production must keep the
   defaults**; do not set these variables in a deployed environment.
@@ -120,8 +124,8 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   tokens stay valid until expiry (at most 15 minutes). (An admin reset blocks them immediately via must-change.)
 - M11: Serilog request logging records the request path including the query string, so user-directory search terms
   (`/api/users/directory?query=`) appear in logs. To be trimmed with the logging review (Phase 10/11).
-- The proxy-aware client IP for rate limiting is Phase 11; until then all clients behind one proxy share a bucket.
-  Requests with a null remote IP share an "unknown" bucket.
+- Without `ForwardedHeaders:Enabled`, all clients behind one proxy share one rate-limit bucket (the default, safe for
+  direct exposure). Requests with a null remote IP share an "unknown" bucket.
 - The per-request SQL check also runs on anonymous endpoints if a (stale) Bearer header is sent, and a database
   outage inside `OnTokenValidated` most likely yields 500 instead of 503.
 - 401 responses for credential failures (wrong login, failed refresh) do not carry `WWW-Authenticate` (they are not
