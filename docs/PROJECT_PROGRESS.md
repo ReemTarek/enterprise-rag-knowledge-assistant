@@ -1,7 +1,7 @@
 # Project Progress
 
 ## Current phase
-**Phase 3 (documents) in progress on branch `phase-3-documents`; Tasks 1-6 done; containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
+**Phase 3 (documents) complete on branch `phase-3-documents`, pending the merge decision (not merged to `main`); containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
 build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
 Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
 (`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new
@@ -9,7 +9,7 @@ Arabic / Material Symbols from npm (OFL), no inline script and no third-party or
 project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Task 2: domain `Document` and
 `DocumentVersion` with lifecycle (reviewed clean). Task 3: application ports, options, validation and handlers (upload,
 replace version, rename, list, get, download, delete, purge), file-name sanitiser, and the minimal EF mapping plus
-migration `AddDocuments` (reviewed). Task 4: local and S3 storage adapters (AWS SDK, tested against an in-process S3 stub, no cloud resource), the streaming `FileInspector` (magic bytes, DOCX zip limits, UTF-8 text, size cap), `DocumentPurgeService` in the Worker, `AddPersistence`/`AddDocumentStorage` registration split, Storage settings in Compose. Task 5: document API (`DocumentsController`: streaming multipart upload and replace, list, details, version download, rename with ETag/If-Match, delete), the full authorization matrix tests, upload safety tests (spoofed, oversize, zero-byte, traversal and RTL names, duplicates, concurrent and aborted uploads, memory bound), RFC 5987 download headers, per-user upload rate limit, `AddDocumentStorage` and `Storage__*` in the API, the API test host, `appsettings.Development.json` and the E2E stack script. Task 6: Angular documents tab (list with status chips, sequential upload queue with progress/cancel/retry and per-file errors from the problem types, drag and drop and picker, versions dialog with authenticated downloads, rename with If-Match/412 handling, delete with confirmation, role-aware controls, hidden-by-default failed first uploads, ar/en/de messages incl. the three new problem types, `ensureFreshToken`), plus the Task 5 minors (rename authorizes before the If-Match precondition, test class order, INFRASTRUCTURE RootPath wording). Task 7 (E2E, CI, docs) has not started.
+migration `AddDocuments` (reviewed). Task 4: local and S3 storage adapters (AWS SDK, tested against an in-process S3 stub, no cloud resource), the streaming `FileInspector` (magic bytes, DOCX zip limits, UTF-8 text, size cap), `DocumentPurgeService` in the Worker, `AddPersistence`/`AddDocumentStorage` registration split, Storage settings in Compose. Task 5: document API (`DocumentsController`: streaming multipart upload and replace, list, details, version download, rename with ETag/If-Match, delete), the full authorization matrix tests, upload safety tests (spoofed, oversize, zero-byte, traversal and RTL names, duplicates, concurrent and aborted uploads, memory bound), RFC 5987 download headers, per-user upload rate limit, `AddDocumentStorage` and `Storage__*` in the API, the API test host, `appsettings.Development.json` and the E2E stack script. Task 6: Angular documents tab (list with status chips, sequential upload queue with progress/cancel/retry and per-file errors from the problem types, drag and drop and picker, versions dialog with authenticated downloads, rename with If-Match/412 handling, delete with confirmation, role-aware controls, hidden-by-default failed first uploads, ar/en/de messages incl. the three new problem types, `ensureFreshToken`), plus the Task 5 minors (rename authorizes before the If-Match precondition, test class order, INFRASTRUCTURE RootPath wording). Task 7: documents E2E (`e2e/documents.spec.ts`, 27 tests, and `e2e/documents-csp.spec.ts` on the production build under the strict CSP; 89 E2E tests in total, all passing), shared `support/files.ts`, `support/documents.ts`, `support/csp.ts`, axe scans with colour contrast in en and ar, docs (FRONTEND.md "Documents E2E", README test table). The E2E found and fixed two product defects: upload progress never advanced (Angular's default `fetch` backend cannot report upload progress; the app now uses the XHR backend, `provideAppHttpClient`) and a cancelled upload could leave a stale "Uploading" row (the tab now re-reads the list while a document is `Pending`/`Uploading`). Safari's immediate object-URL revoke is documented, not verified (Chromium only).
 A dependency advisory fix (Microsoft.Extensions.Identity.Core, Microsoft.Bcl.Cryptography) is also on this branch.
 Phase 2b below is complete and merged to `main`.
 
@@ -348,6 +348,16 @@ download and Processing->Deleting are done):
   (docs/SECURITY.md "Document files"); the Worker has no health endpoint;
   the API registers `AddDocumentStorage` since Task 5.
 
+Carried into Phase 4 (from the Phase 3 ledger):
+- Widen the duplicate-hash unique index filter beyond `Uploaded` status (new migration plus a test); a deleted document does not block re-uploading the same bytes (E2E-verified for `Uploaded`).
+- Stuck `Uploading`/`Pending` versions (abandoned uploads, a crash) have no janitor: the purge handler should fail them and then purge; `CurrentVersionId` can dangle if the current version later fails.
+- Cap the REAL inflated bytes while extracting DOCX (declared zip sizes are attacker-controlled), parse in a sandbox, sweep leftover `rag-*.tmp` spool files; PDFs are accepted on magic bytes only and there is no antivirus.
+- Orphan sweep: documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; server-side auto-cleanup of the empty `Failed` entry a rejected first upload leaves.
+- Domain mutators ignore soft deletion (Application guards it); `CreatedBy` is redundant with the interceptor; the document list has no uploader column (not in the DTO).
+- Delete and Replace have no `If-Match` by design; request timeouts for slow uploads rely on Kestrel defaults; the multipart body is not in the OpenAPI schema.
+- Task 1 minors: Playwright starts the dev server and the production build in parallel; `check-build-csp` regex matches `data-src`; Roboto 700 is synthesised.
+- Not verified: the object-URL revoke in Safari/Firefox (E2E is Chromium only); S3 only against the in-process stub; native-speaker review of Arabic/German.
+
 ## Failing tests/outstanding validation
 - None failing; no skipped or fixme E2E tests. Not yet validated: embedding model
   choice (Phase 4); native-speaker review of Arabic/German.
@@ -355,5 +365,4 @@ download and Processing->Deleting are done):
 ## Next task
 0. Containerization: merged to `main` (done; README is the entry point).
 1. Phase 2b: merged to `main` (done).
-2. Phase 3: Tasks 1-6 done; next Task 7 (E2E for documents, CI, docs; leave-KB and admin assign-owner still to plan),
-   then Phase 4.
+2. Phase 3: Tasks 1-7 done, pending the merge decision (leave-KB and admin assign-owner still to plan). Next: Phase 4.

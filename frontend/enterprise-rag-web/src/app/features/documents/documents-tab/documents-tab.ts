@@ -43,6 +43,11 @@ import {
 } from '../version-history-dialog/version-history-dialog';
 
 type ListState = 'loading' | 'ready' | 'error';
+
+/** A document whose upload the server has not finished (or noticed was abandoned) is re-read until it settles. */
+const SETTLE_POLL_MS = 1500;
+const SETTLE_POLL_MAX = 10;
+const isUnsettled = (d: KbDocument): boolean => d.status === 'Pending' || d.status === 'Uploading';
 /** Why the user must reload: the document changed elsewhere (412) or the version header was missing (428). */
 type ConflictKind = 'changed' | 'required';
 
@@ -128,11 +133,16 @@ export class DocumentsTab {
   protected readonly hasQueue = computed(() => this.queue.items().length > 0);
 
   private request?: Subscription;
+  private settleTimer?: ReturnType<typeof setTimeout>;
+  private settlePolls = 0;
   private loadedFor = '';
   private readonly seenStatus = new Map<number, QueueStatus>();
 
   constructor() {
-    this.destroyRef.onDestroy(() => this.request?.unsubscribe());
+    this.destroyRef.onDestroy(() => {
+      this.request?.unsubscribe();
+      clearTimeout(this.settleTimer);
+    });
     // (Re)load when the knowledge base changes.
     effect(() => {
       const kb = this.kbId();
@@ -157,8 +167,10 @@ export class DocumentsTab {
     });
   }
 
-  protected load(quiet = false): void {
+  protected load(quiet = false, settlePoll = false): void {
     this.request?.unsubscribe();
+    clearTimeout(this.settleTimer);
+    if (!settlePoll) this.settlePolls = 0;
     if (!quiet) this.state.set('loading');
     this.request = this.api
       .list(this.kbId(), this.pageIndex() + 1, this.pageSize(), undefined, this.showFailed())
@@ -168,13 +180,14 @@ export class DocumentsTab {
           if (paged.items.length === 0 && this.pageIndex() > 0) {
             const last = Math.max(0, Math.ceil(paged.totalCount / this.pageSize()) - 1);
             this.pageIndex.set(Math.min(this.pageIndex() - 1, last));
-            this.load(true);
+            this.load(true, settlePoll);
             return;
           }
           this.items.set(paged.items);
           this.total.set(paged.totalCount);
           this.failedCount.set(paged.failedCount ?? 0);
           this.state.set('ready');
+          this.pollWhileUnsettled(paged.items);
         },
         error: (e: unknown) => {
           const err = asApiError(e);
@@ -188,6 +201,18 @@ export class DocumentsTab {
           this.state.set('error');
         },
       });
+  }
+
+  /**
+   * A cancelled upload is only noticed by the server a moment after the browser aborts it, so the refresh that follows
+   * the cancel can still show the document as Uploading. Read the list again a few times until nothing is unsettled.
+   */
+  private pollWhileUnsettled(items: readonly KbDocument[]): void {
+    if (!items.some(isUnsettled) || this.settlePolls >= SETTLE_POLL_MAX) return;
+    this.settleTimer = setTimeout(() => {
+      this.settlePolls++;
+      this.load(true, true);
+    }, SETTLE_POLL_MS);
   }
 
   protected reload(): void {
@@ -375,7 +400,9 @@ export class DocumentsTab {
   private queueButton(id: number, testId?: string): HTMLElement | null {
     const row = this.host.querySelector(`[data-queue-id="${id}"]`);
     const selector = testId ? `[data-testid="${testId}"]` : 'button';
-    return row?.querySelector<HTMLElement>(selector) ?? row?.querySelector<HTMLElement>('button') ?? null;
+    return (
+      row?.querySelector<HTMLElement>(selector) ?? row?.querySelector<HTMLElement>('button') ?? null
+    );
   }
 
   /**

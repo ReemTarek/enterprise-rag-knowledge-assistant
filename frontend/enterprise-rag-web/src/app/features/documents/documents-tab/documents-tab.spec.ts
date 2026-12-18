@@ -485,4 +485,33 @@ describe('DocumentsTab', () => {
     expect(q(f, 'dropzone')).toBeNull();
     expect(q(f, 'delete')).toBeNull();
   });
+
+  describe('a document still uploading on the server (a cancelled upload the server has not noticed yet)', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('Documents_ReloadsWhileADocumentIsStillUploading_UntilItSettles', () => {
+      const f = create('Editor', [makeDoc({ status: 'Uploading' })]);
+      f.detectChanges();
+      expect(q(f, 'status-chip')!.textContent!.trim()).toBe('Uploading');
+
+      vi.advanceTimersByTime(2000);
+      answerList([], { totalCount: 0, failedCount: 1 }); // the server noticed the abort (failed entries are hidden)
+      f.detectChanges();
+      expect(qa(f, 'document-row')).toHaveLength(0);
+
+      vi.advanceTimersByTime(60_000);
+      ctrl.expectNone((r) => r.url === BASE); // settled: no more polling
+    });
+
+    it('Documents_StopsReloadingAfterAFewTries_WhenTheStatusNeverSettles', () => {
+      create('Editor', [makeDoc({ status: 'Uploading' })]);
+      for (let i = 0; i < 10; i++) {
+        vi.advanceTimersByTime(2000);
+        answerList([makeDoc({ status: 'Uploading' })]);
+      }
+      vi.advanceTimersByTime(60_000);
+      ctrl.expectNone((r) => r.url === BASE);
+    });
+  });
 });

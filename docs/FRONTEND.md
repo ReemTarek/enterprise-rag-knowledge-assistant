@@ -5,7 +5,7 @@ Setup, run and test commands for the whole repository are in the root [README](.
 ## Purpose
 `frontend/enterprise-rag-web` is the browser client of Enterprise RAG. Phase 2b delivers the shell and everything the
 Phase 2a API offers: sign-in, forced password change, knowledge bases with membership, admin user management, and
-Arabic / English / German with right-to-left layout. Documents (Phase 3) and chat (Phases 4-5) are not built yet.
+Arabic / English / German with right-to-left layout. Phase 3 adds the documents tab; chat (Phases 4-5) is not built yet.
 
 Stack: Angular 22.3 (standalone components, zoneless change detection, signals), Angular Material, SCSS,
 `@jsverse/transloco` (runtime i18n), Vitest + jsdom for tests, angular-eslint.
@@ -141,7 +141,7 @@ the KB route, so the client does not claim "no longer a member") and reloads the
 user was not found.
 
 ## Testing
-- `npm run test:ci` - single run, Vitest + jsdom, 29 files / 232 tests (final-review fix wave). Component specs use
+- `npm run test:ci` - single run, Vitest + jsdom, 41 files / 358 tests (Phase 3 Task 7). Component specs use
   `HttpTestingController`; guards and the interceptor are also tested on the real router (`RouterTestingHarness`);
   dialogs that must not be dismissable are pinned (the Escape key is dispatched on `body`, where CDK listens).
 - `npm run lint` - `ng lint` (angular-eslint), `check:unsafe` (bans `innerHTML`, `bypassSecurityTrust*`, `eval(`, tokens
@@ -199,6 +199,7 @@ over the file:
 | `E2E_DB_NAME`, `E2E_SQL_HOST`, `E2E_SQL_PORT` | `EnterpriseRagE2e`, `127.0.0.1`, `1433` | `e2e-stack` only |
 | `Database__ConnectionString`, `Jwt__SigningKey` | built from `.env` / generated | `e2e-stack` passes them to migrations and the API |
 | `RateLimit__LoginPermitsPerMinute`, `RateLimit__RefreshPermitsPerMinute` | `1000`, `3000` | `e2e-stack` passes them to the API (E2E only; production defaults 10 and 30) |
+| `RateLimit__UploadPermitsPerMinute`, `Storage__Provider`, `Storage__Local__RootPath` | `1000`, `Local`, a per-run temp directory (removed on stop) | `e2e-stack` passes them to the API (document uploads; production default 20/min per user) |
 
 **Global setup** (`e2e/global-setup.ts`) waits for `/health/ready`, then makes the admin usable idempotently (signs in
 with the new password; if that is rejected, with the seeded one, and changes it), opens `/knowledge-bases` in a browser
@@ -267,6 +268,56 @@ no dev-server reuse - stop your own `npm start`). If it passes on Windows but fa
 dependencies), install the .NET SDK from `global.json` inside it, export `E2E_SQL_HOST=host.docker.internal` and
 `Database__ConnectionString` for `host.docker.internal,1433` / `EnterpriseRagE2e` (SA password from `.env`), run
 `node scripts/e2e-stack.mjs --ci &` and `CI=true npm run e2e`.
+
+### Documents E2E (Phase 3 Task 7)
+
+`e2e/documents.spec.ts` (27 tests: 26 desktop, 1 `@mobile`) and `e2e/documents-csp.spec.ts` (1 test, `@prod`) run against the real API, SQL Server and
+**local object storage**: `scripts/e2e-stack.mjs` starts the API with `Storage__Provider=Local` and
+`Storage__Local__RootPath` set to a fresh temp directory (created per stack run, removed when the stack stops) and
+`RateLimit__UploadPermitsPerMinute=1000` (production default 20/min per user). A CI job that starts the API itself must
+set the same variables (the `e2e` job uses the stack script, so nothing extra). Files are generated in memory
+(`e2e/support/files.ts`: minimal PDF, a DOCX zip built with `node:zlib`, TXT, an executable renamed `.pdf`, empty and 26 MB
+files, a Word package that declares 300 MB of content); no binary fixture is committed. Helpers: `e2e/support/documents.ts`
+(`openDocuments`, `uploadViaUi`, `downloadFrom` = `waitForEvent('download')` + byte comparison, `dataTransferWith` for
+drag and drop) and the document calls of `e2e/support/api.ts` (`uploadDocument`, `tryUpload`, `listDocuments`).
+
+What is covered (all web-first assertions, no fixed sleeps; owner = admin chain, other roles through `newUser()` +
+`asUser()`): upload of PDF, DOCX and TXT with size, type chip, "Uploaded - awaiting processing" and a **byte-equal download**
+(file name preserved); Arabic file name (`bdi` display, same download name); `<img onerror>` and right-to-left-override
+names render as text (no dialog, no markup); live-region announcement; keyboard-only picker; **rejections**: executable
+renamed `.pdf` (415 `content_mismatch` shown in the queue, the empty `Failed` entry hidden behind the notice, shown with the
+toggle, deleted), server problem types and codes through the API (415 `content_mismatch`/`unsupported_type`, 422 `empty`/`corrupt`,
+413 `too_large` for 25 MiB + 1 byte (a far larger body makes the Angular dev proxy reset the connection while the API replies early; nginx caps the body itself), a lying part content type ignored), client pre-check (empty, 26 MB, `.exe`: no request sent) and the
+server 413 path through the UI (Word package declaring 300 MB); duplicate content (409 message + link that opens the existing
+document's versions); replace creating version 2 and 3 with the history dialog and both old versions downloadable; **rename
+with a stale ETag between two browser contexts** (412 banner, nothing overwritten, Reload recovers); delete with
+confirmation (cancel keeps it; 404 for details and content, absent from the list, same bytes uploadable again; the purge of
+the files after the retention window is a backend test, not observable here); Viewer (no mutation controls in the DOM, no
+file input, a drop queues nothing, download works, API 403 for upload/rename/delete); non-member (same not-found as an
+unknown KB, API 404); **cancel mid-upload** (1 MB/s throttle through the DevTools protocol so the progress bar is observed,
+cancel, no document remains, a new upload works) and retry after a connection reset; **token refresh failure before an
+upload** (the session restore returns a nearly expired token, the next refresh answers 503: nothing is sent, no sign-out,
+Retry succeeds); drag and drop onto the zone (highlight, queue) and a drop **outside** the zone (default prevented, no
+navigation, nothing queued); Arabic RTL layout (mirrored columns, no overflow, Arabic strings and sizes) and German labels
+not clipped; axe scans (WCAG 2.0/2.1 A and AA **including colour contrast**, which the jsdom unit tests cannot check) of the
+tab with queue errors, with failed rows, the versions dialog and the delete confirmation in en and ar, and of the Viewer
+view; no console errors over a full flow; a phone-size smoke test (`@mobile`, Pixel 7). `documents-csp.spec.ts` runs upload
+with a visible progress bar, download, versions, rename, delete confirmation and the Arabic switch on the **production
+build under the strict CSP** (`support/csp.ts`, shared with `csp.spec.ts`): no CSP violation, no console error, no request to
+another origin.
+
+Verified in **Chromium only**. Safari/Firefox are not run. Safari note: the download revokes the object URL right after the
+`a[download]` click (`FileSaver`); Chromium (and, per the HTML spec, any browser) starts the download synchronously from the
+click, but older Safari versions have been reported to cancel a download whose blob URL is revoked immediately. If a
+Safari regression appears, defer the `revokeObjectURL` (for example by a task or 60 s) in `file-saver.ts`; this is not
+verified here.
+
+Defects found by these tests and fixed: (1) **upload progress never advanced**: Angular's default HttpClient backend is
+`fetch`, which cannot report upload progress, so the bar stayed at 0 until the response arrived; the app now uses
+`provideAppHttpClient()` (`withXhr()` + the auth interceptor, `src/app/http-client.providers.ts`, unit test pins the backend);
+(2) **a cancelled upload could leave a stale "Uploading" row**: the list refresh right after Cancel ran before the server
+noticed the aborted request; the tab now re-reads the list (1.5 s, at most 10 times) while a document is still
+`Pending`/`Uploading`.
 
 ### Deployed-stack smoke test (project `deployed`)
 
@@ -467,7 +518,7 @@ from the loaded KB as an input and is presentation only).
 - D6 (deferred): pressing browser Back while the one-time temporary-password dialog is open changes the route behind
   it; the dialog stays open on purpose (`closeOnNavigation: false`), so the password cannot be lost unseen. Harmless.
 - Documents: the list cannot show the uploader (not in the DTO); failed first uploads are excluded server-side (`includeFailed`); downloads are
-  buffered in memory; cancelling an upload mid-flight may leave a server-side Failed entry (hidden by default; Safari's immediate object-URL revoke and the refresh-failure E2E are Task 7 notes).
+  buffered in memory; cancelling an upload mid-flight may leave a server-side Failed entry (hidden by default). The immediate object-URL revoke is verified in Chromium only (see "Safari note" under "Documents E2E").
 - The deferred per-task review items are listed in `docs/PROJECT_PROGRESS.md`.
 
 ## User manual checklist (visual verification)

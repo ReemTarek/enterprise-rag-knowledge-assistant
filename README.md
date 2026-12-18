@@ -236,7 +236,7 @@ Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Deve
 | All backend | `dotnet test -c Release` | the above | Docker | about 70 s (warm build) |
 | Frontend unit and lint | in `frontend/enterprise-rag-web`: `npm run test:ci`; `npm run lint` | Vitest component, guard and store tests; ESLint, unsafe-API guard, i18n key parity, E2E type check, deployment helper tests | Node, `npm ci` | about 20 s |
 | Frontend build | `npm run build` then `npm run check:build-csp` | production build; fails if the output needs inline scripts or third-party origins | Node | under 10 s (warm cache) |
-| End-to-end (Playwright) | in `frontend/enterprise-rag-web`: shell 1 `npm run e2e:stack`, shell 2 `npm run e2e` | real browser against SQL Server + API + Angular dev server: auth, session, KBs, members, admin, i18n/RTL, accessibility, CSP | Docker, .NET, `npm ci`, once `npx playwright install chromium` | about 1 min plus stack start |
+| End-to-end (Playwright) | in `frontend/enterprise-rag-web`: shell 1 `npm run e2e:stack`, shell 2 `npm run e2e` | real browser against SQL Server + API + Angular dev server: auth, session, KBs, members, documents (upload, download, versions, rejections, roles, drag and drop, RTL, axe), admin, i18n/RTL, accessibility, CSP; 89 tests in 3 projects | Docker, .NET, `npm ci`, once `npx playwright install chromium` | about 2 min plus stack start |
 | Deployed smoke | `node scripts/deploy-local.mjs up` then `node scripts/deploy-local.mjs smoke` | the containerized stack through nginx with production settings and strict CSP | Docker, Node, `npm ci` in the frontend, Chromium | about 6 s plus `up` |
 
 Useful variants:
