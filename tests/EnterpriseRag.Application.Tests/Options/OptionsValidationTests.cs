@@ -129,6 +129,46 @@ public class OptionsValidationTests
     }
 }
 
+public class JwtOptionsValidationTests
+{
+    private static JwtOptions Resolve(string signingKey)
+    {
+        IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Jwt:Issuer"] = "EnterpriseRag",
+            ["Jwt:Audience"] = "EnterpriseRag",
+            ["Jwt:SigningKey"] = signingKey,
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddValidatedOptions<JwtOptions>(config, JwtOptions.SectionName);
+        using var sp = services.BuildServiceProvider();
+        return sp.GetRequiredService<IOptions<JwtOptions>>().Value;
+    }
+
+    [Fact]
+    public void RandomKey_Resolves()
+    {
+        const string key = "q3Zk9v2Xb7Lm4Np8Rt1Wy6Hc0Df5Gj3Ks9Ae2Bu7Ci4Ev1Fo8Gx5Hz0Iw6Jy3Kt";
+        Assert.Equal(key, Resolve(key).SigningKey);
+    }
+
+    [Theory]
+    [InlineData("CHANGE_ME_at_least_32_bytes_of_random_data_base64url")] // the .env.example value
+    [InlineData("prefix-change_me-and-more-than-32-bytes-of-text")]
+    public void PlaceholderKey_FailsValidation_EvenWhenLongEnough(string key)
+    {
+        var ex = Assert.Throws<OptionsValidationException>(() => Resolve(key));
+        Assert.Contains("placeholder", ex.Message);
+    }
+
+    [Fact]
+    public void ShortKey_StillFailsWithLengthMessage()
+    {
+        var ex = Assert.Throws<OptionsValidationException>(() => Resolve("short"));
+        Assert.Contains("at least 32 bytes", ex.Message);
+    }
+}
+
 public class SecurityOptionsTests
 {
     [Fact]

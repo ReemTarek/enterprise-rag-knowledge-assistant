@@ -1,11 +1,37 @@
 # Project Progress
 
 ## Current phase
+**Phase 3 (documents) in progress on branch `phase-3-documents`; Task 1 done** (self-hosted fonts, CSP-friendly
+build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
+Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
+(`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new
+`e2e/csp.spec.ts` (strict CSP, no external requests, glyph checks) against the production build in the `chromium-prod`
+project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Phase 2b below is complete and still
+pending merge approval.
+
+**Containerization (branch `feature/containerization`, plan `docs/superpowers/plans/2026-12-16-containerization-and-readme.md`).**
+Task 1 done (non-root Dockerfiles for api/worker/web/migrate, nginx same-origin proxy with strict CSP, opt-in trusted
+forwarded headers). Task 2 done (2026-12-16): Compose profile `deploy` (db -> migrate -> api + worker -> web; only web
+published on 127.0.0.1:8080; read-only, cap-dropped, no-new-privileges containers; internal backend network; volumes
+`db-data` and `documents-data`), dev SQL moved to profile `dev` (`docker compose up -d sqlserver` unchanged; stop/reset
+now `docker compose --profile dev down [-v]`), `scripts/deploy-local.mjs` (env/up/down/reset/logs/status/smoke) and the
+Playwright project `deployed` (`e2e/deployed-smoke.spec.ts`, `npm run e2e:deployed`). Verified locally: fresh `up`,
+smoke x3 (idempotent password handling), restart persistence, reset, dev E2E flow. Task 3 done (2026-12-16): CI job
+`container-smoke` builds the stack, runs the deployed smoke test, checks the logs for generated secrets and cleans up;
+all four CI jobs green on e1a9e13, container job about 2.5 to 3 minutes on a cold runner. Review fixes: the log file is
+deleted when a secret is found (so the failure-only artifact cannot publish it) and the diagnostic step has a timeout.
+One e2e run failed once and passed on rerun (cause unconfirmed). Task 4 done (2026-12-16): root `README.md` (status,
+prerequisites, Compose quick start, development setup, manual and automated testing, configuration, backup/restore,
+security, troubleshooting, contributing), ADR 0006, links from INFRASTRUCTURE/FRONTEND, `*.bak` git-ignored. Every
+documented command was run on a clean clone of the pushed branch (deploy up/status/reset/down/smoke, backup and restore
+in bash and PowerShell, dev path with `dotnet ef`, API and `npm start`, lint, `test:ci`, build, `e2e:stack` + `e2e` 61
+passed, `dotnet test` 426 passed). The containerization plan is complete. Docs: INFRASTRUCTURE "Deployment", SECURITY "Deployment hardening", FRONTEND "Deployed-stack smoke test".
+
 Phase 2b (Angular client shell) is complete on branch `phase-2b-angular-shell`, including the Phase 2b hardening
 (real-browser defects fixed, full-stack Playwright E2E suite, CI `e2e` job; plan
-`docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Pending merge approval.** CI on GitHub runs
-three jobs (`build-test`, `frontend`, `e2e`); see "Phase 2b hardening" below for the green run. NOT merged to main.
-Phase 2a (backend) is merged on main; Phase 1 was completed earlier.
+`docs/superpowers/plans/2026-11-27-phase2b-e2e-and-ui-fixes.md`). **Merged to `main`.** CI on GitHub runs
+four jobs (`build-test`, `frontend`, `e2e`, `container-smoke`); see "Phase 2b hardening" below for the first green run.
+Phase 2a (backend) and Phase 1 are merged on main as well.
 
 ### Phase 2b hardening (2026-11-27)
 - Commits: 5c8e63c fix(web): ui defects; bcf0554 / e25f0af E2E harness; 285e7c7 / 6ed5f75 auth, session, i18n/RTL and
@@ -72,7 +98,7 @@ Fixed in the final-review wave (moved from known issues):
   while pending (was T5 item 6).
 - I5 user picker: a short query cancels the in-flight search; failed searches show `userPicker.error` (was T5 item 2).
 - I6 initial warning budget 600 kB with the reason in FRONTEND.md "Bundle and budget"; no build warning (was T5 item 1).
-- I7 decision recorded (ADR 0005, FRONTEND.md): self-host fonts, drop the inline loader script - first task of Phase 3.
+- I7 decision recorded (ADR 0005, FRONTEND.md): self-host fonts, drop the inline loader script - implemented in Phase 3 Task 1.
 - I8 tests: `RestoreSession_MustChange_SetsFlag` and real-router `MustChange_AfterRestoreSession_LandsOnChangePassword`.
 - I9 docs corrected (locale data registration, guard wording, guard test counts, PROBLEM_TYPES drift check now reads
   `ProblemTypes.cs` via `scripts/problem-types-sync.test.mjs`).
@@ -178,7 +204,7 @@ Earlier verification (f58691b): 362 tests (Domain 16, Application 90, Architectu
 ## Decisions
 - ADRs 0001 Onion architecture, 0002 Ollama provider, 0003 .NET 11 / Node 26 toolchain,
   0004 authentication and authorization (domain-owned User + Identity `PasswordHasher<T>` only, JWT + rotating refresh cookie,
-  404-for-non-members, no admin back door).
+  404-for-non-members, no admin back door), 0005 Angular client (auth, i18n), 0006 containerized local deployment.
 - Request-shape errors (400/428) are evaluated before resource resolution.
 - Password change is `POST /api/auth/password` (needs the `Path=/api/auth` refresh cookie to keep the current session).
 - Logout is anonymous (refresh cookie is the credential).
@@ -198,14 +224,14 @@ Earlier verification (f58691b): 362 tests (Domain 16, Application 90, Architectu
 - ADRs: docs/ARCHITECTURE_DECISIONS/
 - Docs: ARCHITECTURE, INFRASTRUCTURE, SECURITY, API_DESIGN, DOMAIN_MODEL, DATABASE_DESIGN, IMPLEMENTATION_ROADMAP (all in docs/)
 - Solution: EnterpriseRag.sln; src/EnterpriseRag.*; tests/EnterpriseRag.*
-- Compose: docker-compose.yml (+ .env.example); CI: .github/workflows/ci.yml
+- Compose: docker-compose.yml (profiles dev, deploy; + .env.example); deploy helper: scripts/deploy-local.mjs; CI: .github/workflows/ci.yml
 - Migrations: src/EnterpriseRag.Infrastructure/Persistence/Migrations
 
 ## Pending work
 - Phase 2b merge approval (final review, its fix wave and the hardening plan are done; CI green with backend, frontend
   and e2e jobs; Phase 2a is merged). Gate: the user's merge decision.
-- First task of Phase 3 (before any non-dev deployment): self-host fonts and remove the inline loader script (ADR 0005
-  "Decision recorded").
+- Done (Phase 3 Task 1): fonts self-hosted, inline loader script removed (ADR 0005 "Implemented"). Still open before any
+  non-dev deployment: send the CSP header from the web server (Phase 11).
 
 Plan items for Phase 2b/3 (from the final review):
 - I6: a knowledge base whose owners are all deactivated is unmanageable (no admin back door). Decide: an admin
@@ -220,8 +246,8 @@ Phase 2b (client; deferred minor findings from per-task reviews, grouped by task
 - Overall: the UI click-through is now automated by the E2E suite (screen-reader speech is approximated by axe and
   accessible-name locators, not verified); D6 deferred; Arabic and
   German texts have no native-speaker review; `Retry-After` is not surfaced (generic 429 text); leaving a knowledge base
-  and admin assign-owner do not exist server-side (I6, M9 above; plan with Phase 3); CSP not applied and fonts still
-  from Google (decided: self-host as the first Phase 3 task); sign-out while the API is unreachable leaves the refresh
+  and admin assign-owner do not exist server-side (I6, M9 above; plan with Phase 3); CSP header not yet sent by a
+  server (fonts self-hosted since Phase 3 Task 1); sign-out while the API is unreachable leaves the refresh
   cookie valid until expiry (documented in FRONTEND.md "Known limitations").
 - T1: make strict/strictTemplates explicit in tsconfig; stale .vscode/launch.json ng-test entry
   (Karma); comment on guard false positives; doc stray blank line / "Node 26 used locally"; index.html default title.
@@ -299,6 +325,7 @@ Deferred Phase 2a findings (from per-task reviews; items fixed in the final wave
   choice (Phase 4); native-speaker review of Arabic/German.
 
 ## Next task
-1. Phase 2b: merge decision.
-2. Phase 3 plan: first task self-hosted fonts / no inline loader script (ADR 0005); then documents - upload, S3/local
+0. Containerization: review and merge decision for `feature/containerization` (README is the entry point).
+1. Phase 2b: merged to `main` (done).
+2. Phase 3: Task 1 (self-hosted fonts / CSP-friendly build) done; next the documents tasks - upload, S3/local
    storage, versions, lifecycle + UI (include leave-KB and admin assign-owner).

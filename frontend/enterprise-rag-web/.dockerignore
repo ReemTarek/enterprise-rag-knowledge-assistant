@@ -1,0 +1,17 @@
+# Build context = frontend/enterprise-rag-web
+node_modules
+dist
+.angular
+out-tsc
+test-results
+playwright-report
+blob-report
+playwright
+e2e/.auth
+.env
+.env.*
+!.env.example
+.git
+*.log
+Dockerfile
+.dockerignore

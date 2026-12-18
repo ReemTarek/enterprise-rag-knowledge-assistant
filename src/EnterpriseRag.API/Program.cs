@@ -7,6 +7,8 @@ using EnterpriseRag.Application;
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Infrastructure;
 using EnterpriseRag.Shared.Options;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using Serilog;
 using Serilog.Formatting.Compact;
 
@@ -26,6 +28,28 @@ builder.Host.UseSerilog((context, services, logger) =>
     else
     {
         logger.WriteTo.Console(new RenderedCompactJsonFormatter());
+    }
+});
+
+builder.Services.AddValidatedOptions<ForwardedHeadersSettings>(builder.Configuration, ForwardedHeadersSettings.SectionName);
+// Not read from builder.Configuration here: WebApplicationFactory (tests) and host-level sources add configuration
+// after this top-level code runs, so the settings are resolved from the built service provider below.
+builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IOptions<ForwardedHeadersSettings>>((options, settings) =>
+{
+    var forwarded = settings.Value;
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = forwarded.ForwardLimit;
+    // Only configured peers are trusted: drop the framework defaults (loopback).
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+    foreach (var network in forwarded.KnownNetworks)
+    {
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    }
+
+    foreach (var proxy in forwarded.KnownProxies)
+    {
+        options.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
     }
 });
 
@@ -71,6 +95,12 @@ if (builder.Environment.IsDevelopment())
 }
 
 var app = builder.Build();
+
+if (app.Services.GetRequiredService<IOptions<ForwardedHeadersSettings>>().Value.Enabled)
+{
+    // First: correlation, logging and rate limiting must see the real client address.
+    app.UseForwardedHeaders();
+}
 
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseSerilogRequestLogging();

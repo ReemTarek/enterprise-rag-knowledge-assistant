@@ -4,7 +4,8 @@
 //
 //   npm run e2e:stack                 local: start SQL if needed, migrate, run the API until Ctrl+C
 //   npm run e2e:stack -- --down       also stop the SQL container on exit (the data volume is kept)
-//   npm run e2e:stack -- --fresh      drop the SQL data volume first (docker compose down -v) and new credentials
+//   npm run e2e:stack -- --fresh      drop the dev SQL data volume first (docker compose --profile dev down -v) and
+//                                     new credentials (the `deploy` profile stack and its volumes are not touched)
 //   npm run e2e:stack -- --ci         CI: no Docker; SQL must be reachable; Database__ConnectionString from env
 //
 // The API it starts gets RateLimit__LoginPermitsPerMinute=1000 and RateLimit__RefreshPermitsPerMinute=3000 (the whole
@@ -179,8 +180,12 @@ async function ensureSql() {
   const docker = dockerAvailable();
   if (fresh) {
     if (!docker) fail('--fresh needs Docker.');
-    log('--fresh: removing the SQL container and its data volume (docker compose down -v).');
-    if (!run('docker', ['compose', 'down', '-v']).ok) fail('docker compose down -v failed.');
+    // The dev SQL service has the Compose profile `dev`: a profile-less `down` would not touch it.
+    log(
+      '--fresh: removing the dev SQL container and its data volume (docker compose --profile dev down -v).',
+    );
+    if (!run('docker', ['compose', '--profile', 'dev', 'down', '-v']).ok)
+      fail('docker compose --profile dev down -v failed.');
     rmSync(stackEnvFile, { force: true });
   }
 
@@ -195,7 +200,7 @@ async function ensureSql() {
     if (!existsSync(dotEnvFile)) {
       writeFileSync(dotEnvFile, `MSSQL_SA_PASSWORD=${strongPassword()}\n`, { mode: 0o600 });
       log(
-        `Created ${dotEnvFile} with a generated MSSQL_SA_PASSWORD (git-ignored; delete it after \`docker compose down -v\`).`,
+        `Created ${dotEnvFile} with a generated MSSQL_SA_PASSWORD (git-ignored; delete it after \`docker compose --profile dev down -v\`).`,
       );
       saPassword = readDotEnv().MSSQL_SA_PASSWORD || null;
     }
@@ -234,7 +239,7 @@ function resolveCredentials(saPassword) {
       fail(
         `The database ${dbName} already has ${users} user(s) but ${stackEnvFile} is missing, so the E2E admin ` +
           'credentials are unknown (the API seeds the admin only into an empty Users table). ' +
-          'Run `npm run e2e:stack -- --fresh` to drop the SQL data volume (docker compose down -v) and start over, ' +
+          'Run `npm run e2e:stack -- --fresh` to drop the dev SQL data volume (docker compose --profile dev down -v) and start over, ' +
           'or export E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD / E2E_ADMIN_NEW_PASSWORD.',
       );
     }
@@ -345,8 +350,10 @@ async function main() {
     log('Stopping the API...');
     stopTree(child);
     if (down && !ci) {
-      log('--down: stopping the SQL container (docker compose down; data volume kept).');
-      run('docker', ['compose', 'down']);
+      log(
+        '--down: stopping the SQL container (docker compose --profile dev down; data volume kept).',
+      );
+      run('docker', ['compose', '--profile', 'dev', 'down']);
     }
     process.exit(code);
   };

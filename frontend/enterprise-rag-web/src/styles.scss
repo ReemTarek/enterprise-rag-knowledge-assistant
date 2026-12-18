@@ -4,6 +4,11 @@
 // Learn more about theming and how to use it for your application's
 // custom components at https://material.angular.dev/guide/theming
 @use '@angular/material' as mat;
+@use './styles/fonts';
+
+// Roboto first (Latin); Noto Sans Arabic only has Arabic glyphs (unicode-range), so Arabic text, including in the
+// `lang=ar`/`dir=rtl` UI, falls through to it per character and Latin names inside Arabic text stay Roboto.
+$font-stack: (Roboto, 'Noto Sans Arabic', system-ui, sans-serif);
 
 html {
   height: 100%;
@@ -13,7 +18,10 @@ html {
         primary: mat.$azure-palette,
         tertiary: mat.$blue-palette,
       ),
-      typography: Roboto,
+      typography: (
+        plain-family: $font-stack,
+        brand-family: $font-stack,
+      ),
       density: 0,
     )
   );

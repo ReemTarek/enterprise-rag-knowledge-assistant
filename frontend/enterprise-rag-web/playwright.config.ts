@@ -5,14 +5,19 @@ import { defineConfig, devices } from '@playwright/test';
  * The API and SQL Server are NOT started by Playwright: run `npm run e2e:stack` locally (CI starts them in its own
  * steps). Global setup fails fast with instructions when the API is not ready. See docs/FRONTEND.md "E2E tests".
  *
- * Tags: tests tagged `@mobile` run only in `chromium-mobile` (responsive/shell specs); everything else runs only in
- * `chromium` (desktop).
+ * Tags: tests tagged `@mobile` run only in `chromium-mobile` (responsive/shell specs); tests tagged `@prod` run only
+ * in `chromium-prod` against the PRODUCTION build (`npm run build`, then scripts/serve-dist.mjs: static files + the same
+ * `/api` proxy; strict-CSP spec); everything else runs only in `chromium` (desktop, dev server).
  */
 const baseURL = process.env['E2E_BASE_URL'] || 'http://localhost:4200';
 const ci = !!process.env['CI'];
+// The production build (served by scripts/serve-dist.mjs) for the strict-CSP spec; tests tagged @prod run only there.
+const prodBaseURL = `http://localhost:${process.env['E2E_PROD_PORT'] || 4300}`;
 
 export default defineConfig({
   testDir: 'e2e',
+  // The deployed-stack smoke test has its own config/project (playwright.deployed.config.ts, `npm run e2e:deployed`).
+  testIgnore: 'deployed-smoke.spec.ts',
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: false,
   forbidOnly: ci,
@@ -37,20 +42,36 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      grepInvert: /@mobile/,
+      grepInvert: /@mobile|@prod/,
     },
     {
       name: 'chromium-mobile',
       use: { ...devices['Pixel 7'] },
       grep: /@mobile/,
     },
+    {
+      name: 'chromium-prod',
+      use: { ...devices['Desktop Chrome'], baseURL: prodBaseURL },
+      grep: /@prod/,
+    },
   ],
-  webServer: {
-    command: 'npm start',
-    url: baseURL,
-    reuseExistingServer: !ci,
-    timeout: 180_000,
-    stdout: 'ignore',
-    stderr: 'pipe',
-  },
+  webServer: [
+    {
+      command: 'npm start',
+      url: baseURL,
+      reuseExistingServer: !ci,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+    {
+      // Build first (fresh output, also locally), then serve it. The build takes about 10 s.
+      command: 'npm run build && node scripts/serve-dist.mjs',
+      url: prodBaseURL,
+      reuseExistingServer: !ci,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+  ],
 });
