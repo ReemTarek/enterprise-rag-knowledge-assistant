@@ -11,13 +11,19 @@
 // The API it starts gets RateLimit__LoginPermitsPerMinute=1000 and RateLimit__RefreshPermitsPerMinute=3000 (the whole
 // suite shares one client IP). A CI job that starts the API by itself must set the same two variables.
 //
+// Document files: the API gets Storage__Provider=Local and Storage__Local__RootPath pointing at a fresh temp directory
+// created for this stack run and removed when the stack stops (the API refuses to start without a storage root). A CI
+// job that starts the API by itself must set the same variables. Uploads are rate limited per user (20/min in
+// production); the E2E run raises it (RateLimit__UploadPermitsPerMinute=1000).
+//
 // Secrets (SA password, JWT key, E2E admin passwords) are generated per machine/run and never printed. The E2E
 // credentials go to the git-ignored e2e/.auth/stack.env.json so the Playwright run can read them.
 // No dependencies: Node built-ins only; works on Windows and Linux.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -308,6 +314,9 @@ function stopTree(child) {
   }
 }
 
+let storageRoot = null;
+let ownsStorageRoot = false;
+
 async function main() {
   if (await apiReady()) {
     fail(
@@ -319,6 +328,10 @@ async function main() {
   migrate(connectionString);
 
   const port = new URL(apiUrl).port || '80';
+  // A private, per-run object store (never inside the repository); removed again in shutdown().
+  storageRoot = process.env.Storage__Local__RootPath || mkdtempSync(path.join(os.tmpdir(), 'rag-e2e-documents-'));
+  ownsStorageRoot = !process.env.Storage__Local__RootPath;
+  log(`Document storage: ${storageRoot}${ownsStorageRoot ? ' (temporary, removed on stop)' : ''}.`);
   const apiEnv = {
     ...process.env,
     ASPNETCORE_URLS: `http://127.0.0.1:${port}`,
@@ -332,6 +345,9 @@ async function main() {
     // the defaults (docs/SECURITY.md). Environment values win.
     RateLimit__LoginPermitsPerMinute: process.env.RateLimit__LoginPermitsPerMinute || '1000',
     RateLimit__RefreshPermitsPerMinute: process.env.RateLimit__RefreshPermitsPerMinute || '3000',
+    RateLimit__UploadPermitsPerMinute: process.env.RateLimit__UploadPermitsPerMinute || '1000',
+    Storage__Provider: process.env.Storage__Provider || 'Local',
+    Storage__Local__RootPath: storageRoot,
   };
   log(
     `Building and starting the API in Release on ${apiUrl} (dotnet run -c Release --no-launch-profile)...`,
@@ -349,6 +365,13 @@ async function main() {
     stopping = true;
     log('Stopping the API...');
     stopTree(child);
+    if (ownsStorageRoot && storageRoot) {
+      try {
+        rmSync(storageRoot, { recursive: true, force: true });
+      } catch {
+        // temp data only; a still-locked file (Windows) must not fail the shutdown
+      }
+    }
     if (down && !ci) {
       log(
         '--down: stopping the SQL container (docker compose --profile dev down; data volume kept).',

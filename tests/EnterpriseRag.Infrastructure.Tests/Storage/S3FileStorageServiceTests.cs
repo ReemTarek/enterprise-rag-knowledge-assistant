@@ -6,6 +6,7 @@ using EnterpriseRag.Infrastructure.Storage;
 namespace EnterpriseRag.Infrastructure.Tests.Storage;
 
 /// <summary>The S3 adapter's real SDK code path against the in-process stub: no network, no cloud resource, no credentials.</summary>
+[Collection(AllocationSensitiveCollection.Name)]
 public sealed class S3FileStorageServiceTests : StorageContractTests, IDisposable
 {
     private const string Bucket = "test-bucket";

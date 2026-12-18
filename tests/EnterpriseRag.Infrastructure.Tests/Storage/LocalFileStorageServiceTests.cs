@@ -3,6 +3,7 @@ using EnterpriseRag.Infrastructure.Storage;
 
 namespace EnterpriseRag.Infrastructure.Tests.Storage;
 
+[Collection(AllocationSensitiveCollection.Name)]
 public sealed class LocalFileStorageServiceTests : StorageContractTests, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "rag-local-" + Guid.NewGuid().ToString("N"));

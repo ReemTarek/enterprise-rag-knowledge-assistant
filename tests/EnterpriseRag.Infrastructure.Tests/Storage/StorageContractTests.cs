@@ -6,6 +6,17 @@ namespace EnterpriseRag.Infrastructure.Tests.Storage;
 /// Behaviour every <see cref="IFileStorageService"/> must have. Run against local disk always, against an in-process S3
 /// stub, and against a real S3-compatible endpoint when <c>S3_TEST_SERVICE_URL</c> is configured (Category=S3).
 /// </summary>
+/// <summary>
+/// Tests that assert on process-wide allocation (<c>GC.GetTotalAllocatedBytes</c>) must not overlap with any other test:
+/// a parallel test that allocates (SQL, S3 stub, 30 MB streams) would be counted and fail the bound at random. xunit
+/// runs a collection with <c>DisableParallelization</c> alone, after all parallel collections.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class AllocationSensitiveCollection
+{
+    public const string Name = "AllocationSensitive";
+}
+
 public abstract class StorageContractTests
 {
     protected abstract IFileStorageService Storage { get; }

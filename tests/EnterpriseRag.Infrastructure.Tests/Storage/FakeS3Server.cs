@@ -12,7 +12,7 @@ namespace EnterpriseRag.Infrastructure.Tests.Storage;
 /// </summary>
 public sealed class FakeS3Server : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly ConcurrentDictionary<string, byte[]> _objects = new();
     private readonly ConcurrentDictionary<string, SortedDictionary<int, byte[]>> _uploads = new();
     private readonly CancellationTokenSource _stop = new();
@@ -21,10 +21,28 @@ public sealed class FakeS3Server : IDisposable
     public FakeS3Server(string bucket)
     {
         Bucket = bucket;
-        var port = FreePort();
-        Url = $"http://127.0.0.1:{port}/";
-        _listener.Prefixes.Add(Url);
-        _listener.Start();
+        // The free port is probed and released before the listener binds it, so another process (or a parallel test run) can
+        // take it in between: retry with a new port instead of failing the test.
+        for (var attempt = 1; ; attempt++)
+        {
+            var listener = new HttpListener();
+            var url = $"http://127.0.0.1:{FreePort()}/";
+            listener.Prefixes.Add(url);
+            try
+            {
+                listener.Start();
+            }
+            catch (HttpListenerException) when (attempt < 10)
+            {
+                listener.Close();
+                continue;
+            }
+
+            _listener = listener;
+            Url = url;
+            break;
+        }
+
         _loop = Task.Run(AcceptLoop);
     }
 

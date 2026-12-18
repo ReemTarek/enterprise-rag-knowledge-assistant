@@ -18,4 +18,8 @@ public sealed class RateLimitOptions
     /// <summary>Refresh and logout.</summary>
     [Range(1, 100_000)]
     public int RefreshPermitsPerMinute { get; set; } = 30;
+
+    /// <summary>Document uploads and replacements, per signed-in user (per client IP when anonymous).</summary>
+    [Range(1, 100_000)]
+    public int UploadPermitsPerMinute { get; set; } = 20;
 }

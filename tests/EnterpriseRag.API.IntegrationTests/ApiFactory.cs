@@ -26,6 +26,25 @@ public sealed class ApiFactory(
     /// <summary>Used as both issuer and audience.</summary>
     public const string TestIssuer = "EnterpriseRag.Tests";
 
+    /// <summary>Private object-storage root of this host (a fresh temp directory, deleted on dispose).</summary>
+    public string StorageRoot { get; } = Path.Combine(Path.GetTempPath(), "rag-api-tests", Guid.NewGuid().ToString("N"));
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        try
+        {
+            if (Directory.Exists(StorageRoot))
+            {
+                Directory.Delete(StorageRoot, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Temp data only; a locked file must not fail a test.
+        }
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
@@ -38,6 +57,10 @@ public sealed class ApiFactory(
                 ["Jwt:SigningKey"] = TestSigningKey,
                 ["Seed:AdminEmail"] = ApiDatabaseFixture.AdminEmail,
                 ["Seed:AdminPassword"] = ApiDatabaseFixture.AdminPassword,
+                ["Storage:Provider"] = "Local",
+                ["Storage:Local:RootPath"] = StorageRoot,
+                // Uploads are rate limited per user (20/min in production); the suites upload far more than that.
+                ["RateLimit:UploadPermitsPerMinute"] = "10000",
             }));
         if (settings is not null)
         {
@@ -56,6 +79,14 @@ public sealed class TestEndpointsController : ControllerBase
 {
     [HttpGet("throw")]
     public IActionResult Throw() => throw new InvalidOperationException(ApiFactory.SecretMessage);
+
+    /// <summary>Reads and discards the request body: the baseline for allocation measurements of the test transport.</summary>
+    [HttpPost("sink")]
+    public async Task<IActionResult> Sink()
+    {
+        await Request.Body.CopyToAsync(Stream.Null);
+        return Ok();
+    }
 
     [HttpGet("domain")]
     public IActionResult Domain() => throw new DomainException("Name is required");

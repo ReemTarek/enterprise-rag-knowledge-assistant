@@ -7,6 +7,7 @@ using EnterpriseRag.Infrastructure.Storage;
 
 namespace EnterpriseRag.Infrastructure.Tests.Storage;
 
+[Collection(AllocationSensitiveCollection.Name)]
 public sealed class FileInspectorTests : IDisposable
 {
     private const long Cap = 25L * 1024 * 1024;

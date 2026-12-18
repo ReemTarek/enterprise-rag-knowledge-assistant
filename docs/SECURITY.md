@@ -148,6 +148,18 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   record before the archive is parsed), declared uncompressed total at most 200 MB, per-entry ratio at most 100:1, and the
   Word package entries must exist and inflate (only a 64 KiB prefix is ever decompressed). The partial object is deleted on
   every rejection, failure or cancellation. A PDF is only checked for its magic bytes; it is not parsed here.
+- **API surface** (`/api/knowledge-bases/{id}/documents`): every route resolves the caller's role first (non-member 404 with
+  the body of a missing knowledge base, role too low 403) and then scopes the document by knowledge base AND id, so a
+  document id from another knowledge base is the same 404 as a missing one. The upload is a streamed multipart read
+  (`MultipartReader`, form binding disabled, nothing buffered); the request-size limit is 1 MiB for every route except
+  the two upload routes, which allow the file cap plus 1 MiB (Kestrel feature set per request from `Storage` options);
+  the cap itself is enforced on the bytes read. The client content type is ignored. Uploads and replacements are rate
+  limited per signed-in user (`RateLimit:UploadPermitsPerMinute`, default 20/min), which is why authentication now runs
+  before the rate limiter. Downloads are always `attachment`, with an RFC 5987 `Content-Disposition` built from printable
+  ASCII only (no header injection), `nosniff`, `no-store` and `Content-Security-Policy: default-src 'none'; sandbox`; the
+  stored content type comes from the content detection, so an HTML file uploaded as `.txt` is served as `text/plain`
+  attachment. Rejections map to 413 (too large), 415 (type or content mismatch) and 422 (empty, corrupt); an aborted or
+  failed upload deletes its partial object. The API refuses to start without `Storage` configuration.
 - **Residual risks (documented, not mitigated in Phase 3)**: no antivirus (`IFileScanner` is a no-op extension point);
   a valid-looking PDF or DOCX can still carry active content or exploit a downstream parser (Phase 4 must parse in a
   sandbox with limits); a zip entry may declare sizes that differ from the real ones, which is why entries are never fully

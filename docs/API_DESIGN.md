@@ -42,6 +42,9 @@ is 1-64 characters of `[A-Za-z0-9-_.]`). Clients branch on `type`, never on `tit
 | `conflict` | 409 | duplicate, already a member, last owner, self-deactivation, lost race without `If-Match` |
 | `precondition-failed` | 412 | stale `If-Match` |
 | `precondition-required` | 428 | `If-Match` missing |
+| `file-rejected` | 422 | upload understood but unusable (`code`: `empty`, `corrupt`, `malware`) |
+| `payload-too-large` | 413 | upload over the size limit (`code`: `too_large`) |
+| `unsupported-media-type` | 415 | upload is not `multipart/form-data`, or its extension/content is not an allowed type (`code`: `unsupported_type`, `content_mismatch`) |
 | `too-many-requests` | 429 | rate limit |
 | `internal-error` | 500 | unexpected |
 
@@ -52,6 +55,9 @@ is 1-64 characters of `[A-Za-z0-9-_.]`). Clients branch on `type`, never on `tit
 | 403 | Authenticated but not allowed (non-admin on admin route, member below the required KB role), or password change required (distinct `type`) |
 | 404 | Not found **or not visible** (non-member, soft-deleted KB: identical body) |
 | 409 | Conflict: duplicate email, already a member, last owner, self-deactivation, a concurrent change on an endpoint without `If-Match` (e.g. membership) |
+| 413 | Upload larger than 25 MiB (`payload-too-large`, `code: too_large`); any non-upload request body over 1 MiB is refused by the server with 413 as well |
+| 415 | Upload not multipart, extension not pdf/docx/txt, or content does not match the extension (`unsupported-media-type`, `code`) |
+| 422 | Upload is empty or corrupt (`file-rejected`, `code`) |
 | 412 | `If-Match` does not match the knowledge base's current rowversion (also when the body changes nothing), or it changed concurrently |
 | 428 | `If-Match` required but absent |
 | 429 | Rate limit exceeded (`Retry-After` seconds) |
@@ -123,6 +129,48 @@ The caller's role on the KB in the route is checked first (404 non-member, 403 b
 | `PUT .../members/{userId}` | Owner | `{ role }` (required) | 200 member; same role = no-op 200; 404 not a member; 409 demoting the last owner |
 | `DELETE .../members/{userId}` | Owner | - | 204; 404 not a member; 409 removing the last owner |
 
+## Documents (`/api/knowledge-bases/{knowledgeBaseId}/documents`)
+
+Roles: **Viewer** lists, reads and downloads; **Editor** and **Owner** also upload, replace, rename and delete. A
+non-member always gets 404 (identical body to a missing knowledge base), a member below the required role 403, and a
+document, version or knowledge base that does not match the route (another knowledge base, soft-deleted, unknown) the
+same 404 as a missing document. The role is checked before the request body is validated or read.
+
+`DocumentDto`: `{ id, knowledgeBaseId, title, currentVersionId, status, currentVersion, versionCount, createdAt, updatedAt,
+rowVersion, versions }`. `status` is the status of the current version (the latest one when none is current); `versions`
+(newest first) is only filled by the details route. `VersionDto`: `{ id, versionNumber, originalFileName, contentType, sizeBytes,
+sha256, status, errorCode, createdAt }`; storage keys are never exposed. Responses carry `ETag: "<rowVersion>"`.
+Phase 3 versions stop at `Uploaded` (text extraction and indexing arrive in Phase 4).
+
+| Method and route | Min role | Request | Response |
+|---|---|---|---|
+| `POST .../documents` | Editor | `multipart/form-data`: optional `title` field **before** the single `file` part | 201 + `Location` + `ETag` + `DocumentDto`; 400 not a valid request (no `file` part, other part names, malformed body, title over 4 KiB or invalid, title rules); 403; 404; 409 duplicate content in this knowledge base (`existingDocumentId`); 413; 415; 422; 429 |
+| `GET .../documents?page&pageSize&status` | Viewer | `status` is a version status name | 200 paged, most recently updated first; 400 unknown `status`; 404 |
+| `GET .../documents/{documentId}` | Viewer | - | 200 + `ETag` with all versions; 404 |
+| `POST .../documents/{documentId}/versions` | Editor | same multipart body (`title` is ignored) | 201 + `Location` (the document) + new `ETag` + `DocumentDto`; same errors as the upload; a failed replace leaves the current version unchanged |
+| `GET .../documents/{documentId}/versions/{versionId}/content` | Viewer | - | 200 file stream (any finished version, old ones included); 404 unknown, other document/knowledge base, unfinished or failed version, or missing object |
+| `PATCH .../documents/{documentId}` | Editor | `{ title }` + header `If-Match: "<rowVersion>"` | 200 + new `ETag`; 428 no If-Match; 400 invalid If-Match or title; 412 stale |
+| `DELETE .../documents/{documentId}` | Editor | - | 204; soft delete (404 immediately), files are purged after the grace window; 403; 404 |
+
+**Upload mechanics.** The body is read as a stream: the `file` part goes through the inspector into storage while the
+request is still arriving, so memory use does not depend on the file size. The size cap (`Storage:MaxFileSizeBytes`,
+default 25 MiB) is enforced on the bytes actually read, not on `Content-Length`; a larger `Content-Length` (more than the
+cap plus 1 MiB for the multipart envelope) is refused up front. The request-size limit is raised only on the two upload
+routes (server default: 1 MiB). The client's part `Content-Type` and the file extension are never trusted: the extension must
+be `pdf`, `docx` or `txt` and match the detected content, and the stored content type comes from the detection
+(`application/pdf`, the Word `...wordprocessingml.document` type, `text/plain; charset=utf-8`). The file name is sanitised
+(path parts, control and bidirectional-override characters removed, at most 255 characters) and is display data only; the
+`filename*` form (RFC 5987) is preferred over `filename` when both are sent, so Arabic and other non-ASCII names survive.
+`title` defaults to the file name without its extension. A first upload that is rejected leaves an empty `Failed` document
+entry (visible in the list with status `Failed`; it can be deleted) and never an object in storage. Uploads and replacements
+are rate limited per user (default 20 per minute, `RateLimit:UploadPermitsPerMinute`), 429 with `Retry-After`.
+
+**Download headers.** `Content-Disposition: attachment; filename="<ASCII fallback>"; filename*=UTF-8''<percent-encoded>`
+(only printable ASCII; quotes, backslashes, semicolons and control characters cannot appear raw, so a file name cannot
+inject headers or change the disposition), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+`Content-Security-Policy: default-src 'none'; sandbox`, and the detected `Content-Type` and exact `Content-Length`. The file is
+always streamed through the API (no presigned URLs), so authorization applies to every download.
+
 ## Operational
 
 | Route | Auth | Response |
@@ -131,4 +179,6 @@ The caller's role on the KB in the route is checked first (404 non-member, 403 b
 | `GET /health/ready` | anonymous | 200 database reachable, 503 otherwise (names and status only) |
 | `GET /` | anonymous | plain text banner |
 
-Swagger UI is enabled in Development only.
+Swagger UI is enabled in Development only. The OpenAPI document lists every route with its status codes and
+`ProblemDetails` bodies; the multipart request body of the two upload routes is read as a stream and is therefore
+described in this document rather than as a form schema.

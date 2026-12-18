@@ -15,6 +15,7 @@ public static class AuthenticationSetup
     public const string AdminOnlyPolicy = "AdminOnly";
     public const string LoginRateLimitPolicy = "login";
     public const string RefreshRateLimitPolicy = "refresh";
+    public const string UploadRateLimitPolicy = "upload";
 
     public const string SubjectClaim = "sub";
     public const string RoleClaim = "role";
@@ -120,6 +121,7 @@ public static class AuthenticationSetup
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.AddPolicy(LoginRateLimitPolicy, context => PerIp(context, Limits(context).LoginPermitsPerMinute));
             options.AddPolicy(RefreshRateLimitPolicy, context => PerIp(context, Limits(context).RefreshPermitsPerMinute));
+            options.AddPolicy(UploadRateLimitPolicy, context => PerUser(context, Limits(context).UploadPermitsPerMinute));
             options.OnRejected = async (context, _) =>
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
@@ -138,6 +140,24 @@ public static class AuthenticationSetup
     /// <summary>The validated <see cref="RateLimitOptions"/> (section <c>RateLimit</c>; defaults 10 and 30 per minute).</summary>
     private static RateLimitOptions Limits(HttpContext context) =>
         context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value;
+
+    /// <summary>
+    /// Per signed-in user (needs authentication to run BEFORE the limiter, see Program.cs); anonymous requests (which are
+    /// rejected with 401 later) fall back to the client IP.
+    /// </summary>
+    private static RateLimitPartition<string> PerUser(HttpContext context, int permitsPerMinute)
+    {
+        var user = context.User.FindFirst(SubjectClaim)?.Value;
+        return RateLimitPartition.GetFixedWindowLimiter(
+            user is null ? "ip:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown") : "user:" + user,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permitsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            });
+    }
 
     private static RateLimitPartition<string> PerIp(HttpContext context, int permitsPerMinute) =>
         RateLimitPartition.GetFixedWindowLimiter(
