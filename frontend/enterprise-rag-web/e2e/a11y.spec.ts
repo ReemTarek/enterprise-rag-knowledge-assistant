@@ -1,5 +1,5 @@
 /**
- * Accessibility: axe-core scans (WCAG 2.0/2.1 A + AA rule tags `wcag2a`, `wcag2aa`) of every Phase 2b screen in English
+ * Accessibility: axe-core scans (WCAG 2.0 A + AA rule tags `wcag2a`, `wcag2aa`) of every Phase 2b screen in English
  * and Arabic, and the keyboard focus indicator (D2) while tabbing through the login page and the signed-in shell.
  * Serious/critical violations fail; moderate/minor ones are attached as test annotations (`axe-moderate`, ...) and
  * logged as `[axe] ...`. Signed-in screens use the admin chain (`adminPage`), navigating inside the app so one page

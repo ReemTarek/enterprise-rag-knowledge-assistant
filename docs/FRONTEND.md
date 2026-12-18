@@ -299,7 +299,7 @@ cancel, no document remains, a new upload works) and retry after a connection re
 upload** (the session restore returns a nearly expired token, the next refresh answers 503: nothing is sent, no sign-out,
 Retry succeeds); drag and drop onto the zone (highlight, queue) and a drop **outside** the zone (default prevented, no
 navigation, nothing queued); Arabic RTL layout (mirrored columns, no overflow, Arabic strings and sizes) and German labels
-not clipped; axe scans (WCAG 2.0/2.1 A and AA **including colour contrast**, which the jsdom unit tests cannot check) of the
+not clipped; axe scans (WCAG 2.0 A and AA rule tags **including colour contrast**, which the jsdom unit tests cannot check) of the
 tab with queue errors, with failed rows, the versions dialog and the delete confirmation in en and ar, and of the Viewer
 view; no console errors over a full flow; a phone-size smoke test (`@mobile`, Pixel 7). `documents-csp.spec.ts` runs upload
 with a visible progress bar, download, versions, rename, delete confirmation and the Arabic switch on the **production
