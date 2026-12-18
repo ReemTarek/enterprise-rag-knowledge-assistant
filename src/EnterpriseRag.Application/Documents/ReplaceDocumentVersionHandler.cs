@@ -35,9 +35,9 @@ public sealed class ReplaceDocumentVersionHandler(
     public async Task<DocumentDto> HandleAsync(ReplaceDocumentVersionCommand command, CancellationToken ct)
     {
         currentUser.RequireUserId();
-        await Validator.ValidateAndThrowAsync(command, ct);
         await policy.RequireKnowledgeBaseAsync(command.KnowledgeBaseId, KnowledgeBaseRole.Editor, ct);
         var document = await DocumentRules.RequireDocumentAsync(db, query, command.KnowledgeBaseId, command.DocumentId, ct);
+        await Validator.ValidateAndThrowAsync(command, ct);
 
         var (name, type) = DocumentUploadPipeline.PrepareFile(command.FileName);
         var pipeline = new DocumentUploadPipeline(db, query, inspector, scanner, storage, options, clock, audit);

@@ -43,8 +43,8 @@ public sealed class UploadDocumentHandler(
     public async Task<DocumentDto> HandleAsync(UploadDocumentCommand command, CancellationToken ct)
     {
         var userId = currentUser.RequireUserId();
-        await Validator.ValidateAndThrowAsync(command, ct);
         await policy.RequireKnowledgeBaseAsync(command.KnowledgeBaseId, KnowledgeBaseRole.Editor, ct);
+        await Validator.ValidateAndThrowAsync(command, ct);
 
         var (name, type) = DocumentUploadPipeline.PrepareFile(command.FileName);
         var title = command.Title ?? FileNameSanitizer.WithoutExtension(name.Name);

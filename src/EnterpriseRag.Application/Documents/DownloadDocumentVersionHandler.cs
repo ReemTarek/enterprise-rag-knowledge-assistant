@@ -25,7 +25,19 @@ public sealed class DownloadDocumentVersionHandler(
         var version = document.Versions.FirstOrDefault(v => v.Id == request.VersionId && DocumentRules.Downloadable.Contains(v.Status))
                       ?? throw new NotFoundException(NotFoundException.Document);
 
-        var content = await storage.OpenReadAsync(version.StorageKey, ct);
+        Stream content;
+        try
+        {
+            content = await storage.OpenReadAsync(version.StorageKey, ct);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // The row says Uploaded but the object is gone: report it as a plain 404 and leave a trace (no storage key).
+            await audit.LogAsync(AuditActions.DocumentObjectMissing, AuditTargets.Document, document.Id.ToString(),
+                new { versionId = version.Id, versionNumber = version.VersionNumber }, ct);
+            throw new NotFoundException(NotFoundException.Document);
+        }
+
         try
         {
             await audit.LogAsync(AuditActions.DocumentDownloaded, AuditTargets.Document, document.Id.ToString(),

@@ -324,6 +324,15 @@ Deferred Phase 2a findings (from per-task reviews; items fixed in the final wave
 - T6 (knowledge bases): the member list exposes all members' emails to Viewers (product decision to confirm); the API test suite
   takes about 3.3 minutes.
 
+Phase 3 (documents; deferred from the Task 3 review, follow-ups for access-before-validation, version cap, missing-object
+download and Processing->Deleting are done):
+- Phase 4 must widen the duplicate-hash unique index filter beyond `Uploaded` status (new migration plus a test); no
+  migration was added in Phase 3.
+- A failed first upload leaves an empty `Failed` document row (no current version).
+- The purge ignores documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; add
+  an orphan sweep later.
+- Delete and Replace have no `If-Match` by design.
+
 ## Failing tests/outstanding validation
 - None failing; no skipped or fixme E2E tests. Not yet validated: embedding model
   choice (Phase 4); native-speaker review of Arabic/German.

@@ -85,6 +85,7 @@ public static class AuditActions
     public const string DocumentUploaded = "document.uploaded";
     public const string DocumentUploadFailed = "document.upload_failed";
     public const string DocumentDownloaded = "document.downloaded";
+    public const string DocumentObjectMissing = "document.object_missing";
     public const string DocumentRenamed = "document.renamed";
     public const string DocumentDeleted = "document.deleted";
     public const string DocumentPurged = "document.purged";

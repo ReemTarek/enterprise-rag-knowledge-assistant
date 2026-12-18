@@ -15,7 +15,7 @@ public interface IFileStorageService
     /// </summary>
     Task SaveAsync(string key, Stream content, CancellationToken ct);
 
-    /// <summary>Opens the object for streaming reads. The caller disposes the stream.</summary>
+    /// <summary>Opens the object for streaming reads. The caller disposes the stream. A missing object throws <see cref="FileNotFoundException"/>.</summary>
     Task<Stream> OpenReadAsync(string key, CancellationToken ct);
 
     /// <summary>Deletes the object. Idempotent: deleting a missing key succeeds.</summary>

@@ -26,9 +26,9 @@ public sealed class RenameDocumentHandler(IAppDbContext db, IAsyncQueryExecutor 
 
     public async Task<DocumentDto> HandleAsync(RenameDocumentCommand command, CancellationToken ct)
     {
-        await Validator.ValidateAndThrowAsync(command, ct);
         await policy.RequireKnowledgeBaseAsync(command.KnowledgeBaseId, KnowledgeBaseRole.Editor, ct);
         var document = await DocumentRules.RequireDocumentAsync(db, query, command.KnowledgeBaseId, command.DocumentId, ct);
+        await Validator.ValidateAndThrowAsync(command, ct);
 
         db.SetExpectedRowVersion(document, Convert.FromBase64String(command.ExpectedRowVersion!));
         document.Rename(command.Title);

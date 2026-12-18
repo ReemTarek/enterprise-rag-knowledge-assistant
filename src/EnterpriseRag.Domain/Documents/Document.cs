@@ -41,7 +41,7 @@ public partial class Document : SoftDeletableEntity
     public void Rename(string title) => Title = ValidateTitle(title);
 
     /// <summary>
-    /// Soft-deletes the document and moves every version that may legally do so (Uploaded, Indexed, Failed) to
+    /// Soft-deletes the document and moves every version that may legally do so (Uploaded, Processing, Indexed, Failed) to
     /// <see cref="DocumentVersionStatus.Deleting"/>, so its content no longer counts as "active" (e.g. for duplicate
     /// detection). Pending/Uploading versions keep their status; the purge removes them with the document.
     /// </summary>
@@ -61,7 +61,7 @@ public partial class Document : SoftDeletableEntity
             throw new DomainException("Timestamp must be in UTC.");
         }
 
-        if (_versions.Count >= MaxVersions)
+        if (_versions.Count(v => v.Status != DocumentVersionStatus.Failed) >= MaxVersions)
         {
             throw new DomainException($"A document can have at most {MaxVersions} versions.");
         }

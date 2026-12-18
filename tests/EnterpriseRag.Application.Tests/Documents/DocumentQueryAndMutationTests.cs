@@ -72,6 +72,28 @@ public class DocumentQueryAndMutationTests
     }
 
     [Fact]
+    public async Task Download_ObjectMissingInStorage_NotFound_AuditsWarningWithoutStorageKey()
+    {
+        var (_, _, viewer, _, kb) = Seed();
+        var doc = _h.AddDocument(kb.Id, "Handbook", DocumentVersionStatus.Uploaded);
+        var version = doc.Versions.Single();
+        var key = version.StorageKey;
+        _h.Storage.Objects.Remove(key);
+        _h.SignInAs(viewer);
+
+        var ex = await Assert.ThrowsAsync<NotFoundException>(() => _h.DownloadDocumentVersion().HandleAsync(
+            new DownloadDocumentVersionQuery(kb.Id, doc.Id, version.Id), CancellationToken.None));
+
+        Assert.Equal(NotFoundException.Document, ex.Message);
+        var entry = Assert.Single(_h.Audit.Entries);
+        Assert.Equal(AuditActions.DocumentObjectMissing, entry.Action);
+        Assert.Equal(doc.Id.ToString(), entry.TargetId);
+        Assert.Contains(version.Id.ToString(), entry.DetailsJson);
+        Assert.DoesNotContain(key, entry.DetailsJson ?? string.Empty);
+        Assert.DoesNotContain(key, ex.Message);
+    }
+
+    [Fact]
     public async Task Download_VersionOfOtherDocument_NotFound()
     {
         var (owner, _, viewer, _, kb) = Seed();

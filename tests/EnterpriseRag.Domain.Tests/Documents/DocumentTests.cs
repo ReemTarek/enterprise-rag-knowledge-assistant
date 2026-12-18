@@ -94,6 +94,38 @@ public class DocumentTests
     }
 
     [Fact]
+    public void AddVersion_FailedVersionsDoNotCountTowardCap()
+    {
+        var doc = NewDoc();
+        for (var i = 0; i < 50; i++)
+        {
+            var v = doc.AddVersion("a.pdf", DetectedFileType.Pdf, "k" + i, Now);
+            doc.MarkVersionUploading(v.Id);
+            doc.MarkVersionFailed(v.Id, "corrupt");
+        }
+
+        var extra = doc.AddVersion("a.pdf", DetectedFileType.Pdf, "extra", Now);
+        Assert.Equal(51, extra.VersionNumber);
+    }
+
+    [Fact]
+    public void AddVersion_CapStillAppliesToNonFailedVersions()
+    {
+        var doc = NewDoc();
+        for (var i = 0; i < 49; i++)
+        {
+            doc.AddVersion("a.pdf", DetectedFileType.Pdf, "k" + i, Now);
+        }
+
+        var failed = doc.AddVersion("a.pdf", DetectedFileType.Pdf, "kf", Now);
+        doc.MarkVersionUploading(failed.Id);
+        doc.MarkVersionFailed(failed.Id, "corrupt");
+
+        doc.AddVersion("a.pdf", DetectedFileType.Pdf, "k50", Now); // 50 non-failed versions now
+        Assert.Throws<DomainException>(() => doc.AddVersion("a.pdf", DetectedFileType.Pdf, "k51", Now));
+    }
+
+    [Fact]
     public void AddVersion_Over50_Throws()
     {
         var doc = NewDoc();
@@ -132,6 +164,7 @@ public class DocumentTests
             (DocumentVersionStatus.Indexed, DocumentVersionStatus.Deleting),
             (DocumentVersionStatus.Uploaded, DocumentVersionStatus.Deleting),
             (DocumentVersionStatus.Failed, DocumentVersionStatus.Deleting),
+            (DocumentVersionStatus.Processing, DocumentVersionStatus.Deleting),
             (DocumentVersionStatus.Deleting, DocumentVersionStatus.Deleted),
         };
 
@@ -243,6 +276,18 @@ public class DocumentTests
         Assert.Throws<DomainException>(() => doc.MarkVersionUploading(Guid.NewGuid()));
         Assert.Throws<DomainException>(() => doc.MarkVersionUploaded(Guid.NewGuid(), Hash, 1));
         Assert.Throws<DomainException>(() => doc.MarkVersionFailed(Guid.NewGuid(), "x"));
+    }
+
+    [Fact]
+    public void Delete_MovesProcessingVersionToDeleting()
+    {
+        var doc = NewDoc();
+        var v = AddUploaded(doc);
+        typeof(DocumentVersion).GetProperty(nameof(DocumentVersion.Status))!.SetValue(v, DocumentVersionStatus.Processing);
+
+        doc.Delete(Now);
+
+        Assert.Equal(DocumentVersionStatus.Deleting, v.Status);
     }
 
     [Fact]

@@ -49,6 +49,7 @@ public class DocumentVersion : AuditableEntity
         (DocumentVersionStatus.Indexed, DocumentVersionStatus.Deleting) => true,
         (DocumentVersionStatus.Uploaded, DocumentVersionStatus.Deleting) => true,
         (DocumentVersionStatus.Failed, DocumentVersionStatus.Deleting) => true,
+        (DocumentVersionStatus.Processing, DocumentVersionStatus.Deleting) => true,
         (DocumentVersionStatus.Deleting, DocumentVersionStatus.Deleted) => true,
         _ => false,
     };
