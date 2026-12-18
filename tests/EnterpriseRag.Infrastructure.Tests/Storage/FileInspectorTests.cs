@@ -285,6 +285,164 @@ public sealed class FileInspectorTests : IDisposable
         Assert.True(allocated < 8L * 1024 * 1024, $"allocated {allocated}");
     }
 
+    [Fact]
+    public async Task Docx_EncryptedEntry_RejectedAsCorrupt()
+    {
+        var data = DocxBytes();
+        PatchEntry(data, "word/document.xml", flagsOr: 0x0001);
+        await AssertRejected(data, "enc.docx", FileRejectionCodes.Corrupt);
+    }
+
+    [Fact]
+    public async Task Docx_UnknownCompressionMethod_RejectedAsCorrupt()
+    {
+        var data = DocxBytes();
+        PatchEntry(data, "word/document.xml", method: 99);
+        await AssertRejected(data, "method.docx", FileRejectionCodes.Corrupt);
+    }
+
+    [Fact]
+    public async Task Docx_TruncatedDeflateStream_RejectedAsCorrupt()
+    {
+        var data = DocxBytes(zip =>
+        {
+            Write(zip, "[Content_Types].xml", "<Types/>");
+            var rnd = new Random(7);
+            var text = string.Concat(Enumerable.Range(0, 20_000).Select(_ => rnd.Next().ToString("x")));
+            Write(zip, "word/document.xml", "<w:document>" + text + "</w:document>");
+        }, includeWordEntries: false);
+        // Keep the declared sizes but zero the tail of the compressed bytes: the deflate stream ends early.
+        var (start, length) = LocateData(data, "word/document.xml");
+        Array.Clear(data, start + 1000, length - 1000);
+        await AssertRejected(data, "trunc.docx", FileRejectionCodes.Corrupt);
+    }
+
+    [Fact]
+    public async Task Docx_PatchedEocdEntryCount_VersusRealCentralDirectory_RejectedWithoutException()
+    {
+        var data = DocxBytes(zip =>
+        {
+            for (var i = 0; i < 1500; i++)
+            {
+                zip.CreateEntry($"word/parts/p{i}.xml").Open().Dispose();
+            }
+        });
+        var eocd = data.AsSpan().LastIndexOf(new byte[] { 0x50, 0x4B, 0x05, 0x06 });
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 8), (ushort)3);
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 10), (ushort)3);
+
+        await AssertRejected(data, "lie.docx", FileRejectionCodes.Corrupt);
+    }
+
+    [Fact]
+    public async Task Docx_Zip64Markers_RejectedWithoutExceptionOrLargeAllocation()
+    {
+        var data = DocxBytes();
+        var eocd = data.AsSpan().LastIndexOf(new byte[] { 0x50, 0x4B, 0x05, 0x06 });
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 8), ushort.MaxValue);
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 10), ushort.MaxValue);
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 12), uint.MaxValue);
+        BitConverter.TryWriteBytes(data.AsSpan(eocd + 16), uint.MaxValue);
+        GC.Collect();
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+
+        await AssertRejected(data, "zip64.docx", FileRejectionCodes.Corrupt);
+
+        Assert.True(GC.GetTotalAllocatedBytes(precise: true) - before < 8L * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task Docx_EntryWithZeroCompressedLengthButContent_RejectedAsCorrupt()
+    {
+        var data = DocxBytes(zip =>
+        {
+            using var s = zip.CreateEntry("word/media/a.bin", CompressionLevel.NoCompression).Open();
+            s.Write(new byte[1000]);
+        });
+        PatchDeclaredUncompressedSize(data, "word/media/a.bin", 1000, alsoCompressed: 0);
+        await AssertRejected(data, "zero.docx", FileRejectionCodes.Corrupt);
+    }
+
+    [Fact]
+    public async Task Docx_TinyHighlyCompressibleEntry_IsNotAFalsePositive()
+    {
+        var data = DocxBytes(zip =>
+        {
+            Write(zip, "[Content_Types].xml", "<Types/>");
+            Write(zip, "word/document.xml", "<w:document>" + new string('a', 5000) + "</w:document>");
+        }, includeWordEntries: false);
+        var result = await Inspect(data, "tiny.docx");
+        Assert.Equal(DetectedFileType.Docx, result.Type);
+    }
+
+    [Fact]
+    public async Task FailingDelete_DoesNotMaskTheOriginalRejection()
+    {
+        var inspector = new FileInspector(new DeleteThrowsStorage(new InvalidOperationException("boom")));
+        var ex = await Assert.ThrowsAsync<FileRejectedException>(() =>
+            inspector.InspectAndStoreAsync(new MemoryStream([.. "hello"u8, 0, .. "world"u8]), "a.txt", Cap, Key(), CancellationToken.None));
+        Assert.Equal(FileRejectionCodes.ContentMismatch, ex.Code);
+    }
+
+    private sealed class DeleteThrowsStorage(Exception toThrow) : IFileStorageService
+    {
+        public Task SaveAsync(string key, Stream content, CancellationToken ct)
+        {
+            var buffer = new byte[4096];
+            while (content.Read(buffer, 0, buffer.Length) > 0)
+            {
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<Stream> OpenReadAsync(string key, CancellationToken ct) => throw new FileNotFoundException();
+        public Task DeleteAsync(string key, CancellationToken ct) => throw toThrow;
+        public Task<bool> ExistsAsync(string key, CancellationToken ct) => Task.FromResult(false);
+    }
+
+    private static (int Start, int Length) LocateData(byte[] zip, string entryName)
+    {
+        var name = Encoding.ASCII.GetBytes(entryName);
+        for (var i = 0; i < zip.Length - 30; i++)
+        {
+            if (zip[i] == 0x50 && zip[i + 1] == 0x4b && zip[i + 2] == 0x03 && zip[i + 3] == 0x04
+                && BitConverter.ToUInt16(zip, i + 26) == name.Length && zip.AsSpan(i + 30, name.Length).SequenceEqual(name))
+            {
+                return (i + 30 + name.Length + BitConverter.ToUInt16(zip, i + 28), (int)BitConverter.ToUInt32(zip, i + 18));
+            }
+        }
+
+        throw new InvalidOperationException("entry not found");
+    }
+
+    /// <summary>Patches the general-purpose flags and/or the compression method in both the local and central headers.</summary>
+    private static void PatchEntry(byte[] zip, string entryName, ushort flagsOr = 0, ushort? method = null)
+    {
+        var name = Encoding.ASCII.GetBytes(entryName);
+        for (var i = 0; i < zip.Length - 46; i++)
+        {
+            var local = zip[i] == 0x50 && zip[i + 1] == 0x4b && zip[i + 2] == 0x03 && zip[i + 3] == 0x04;
+            var central = zip[i] == 0x50 && zip[i + 1] == 0x4b && zip[i + 2] == 0x01 && zip[i + 3] == 0x02;
+            if (!local && !central)
+            {
+                continue;
+            }
+
+            var (flagsAt, methodAt, nameLengthAt, nameAt) = local ? (6, 8, 26, 30) : (8, 10, 28, 46);
+            if (BitConverter.ToUInt16(zip, i + nameLengthAt) != name.Length || !zip.AsSpan(i + nameAt, name.Length).SequenceEqual(name))
+            {
+                continue;
+            }
+
+            BitConverter.TryWriteBytes(zip.AsSpan(i + flagsAt), (ushort)(BitConverter.ToUInt16(zip, i + flagsAt) | flagsOr));
+            if (method is { } m)
+            {
+                BitConverter.TryWriteBytes(zip.AsSpan(i + methodAt), m);
+            }
+        }
+    }
+
     private static void PatchDeclaredUncompressedSize(byte[] zip, string entryName, long size, long alsoCompressed)
     {
         // Central directory header: sig 0x02014b50; compressed size at +20, uncompressed at +24, name length at +28.

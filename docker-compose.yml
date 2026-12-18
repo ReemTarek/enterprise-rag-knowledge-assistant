@@ -153,8 +153,12 @@ services:
       dockerfile: src/EnterpriseRag.Worker/Dockerfile
       args: *dotnet-build-args
     restart: unless-stopped
+    # ValidateOnStart: without the database and storage settings the worker exits at startup and restart-loops.
     environment:
       DOTNET_ENVIRONMENT: Production
+      Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
+      Storage__Provider: Local
+      Storage__Local__RootPath: /var/lib/enterprise-rag/documents
     tmpfs: [/tmp]
     volumes:
       - documents-data:/var/lib/enterprise-rag/documents

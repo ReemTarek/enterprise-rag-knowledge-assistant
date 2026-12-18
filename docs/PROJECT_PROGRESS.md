@@ -332,6 +332,14 @@ download and Processing->Deleting are done):
 - The purge ignores documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; add
   an orphan sweep later.
 - Delete and Replace have no `If-Match` by design.
+- Task 4 review fixes: the Compose worker now gets Database/Storage settings and `deploy-local.mjs up` fails (and `smoke`/CI
+  with it) if the worker is not running or restarts within a short settle window; DOCX sniff errors (encrypted entry, unknown
+  method, truncated deflate, IO/EOF) map to `corrupt`; the zip ratio rule now applies only to entries of at least 1 MiB (a
+  tiny repetitive XML part is no longer a false positive) while `CompressedLength == 0` with content stays `corrupt`;
+  zip64 markers, a central directory over 1 MiB and an EOCD count that disagrees with the real directory are `corrupt`.
+- Phase 4 must cap the REAL inflated bytes while extracting (declared zip sizes are attacker-controlled and only a pre-filter),
+  parse in a sandbox, and add an orphan sweep for leftover `rag-*.tmp` spool files in the temp directory (a crashed process
+  can leave them; DeleteOnClose only covers a clean exit).
 - Task 4: the S3 adapter has only run against an in-process stub (optional `Category=S3` smoke test needs a real endpoint);
   local temp files left by a crash are not swept; PDFs are accepted on magic bytes alone and there is no antivirus
   (docs/SECURITY.md "Document files"); the Worker has no health endpoint; the API does not yet register `AddDocumentStorage`

@@ -13,6 +13,8 @@ import {
   parseEnv,
   updateEnvText,
   validateEnv,
+  workerFailure,
+  workerRunning,
 } from './deploy-local.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -147,4 +149,27 @@ test('updateEnvText: empty values are filled in place', () => {
   assert.ok(added.includes('JWT_SIGNING_KEY'));
   assert.equal(text.split('\n')[0].length > 'JWT_SIGNING_KEY='.length, true);
   assert.equal((text.match(/^JWT_SIGNING_KEY=/gm) ?? []).length, 1);
+});
+
+test('worker verification: running is fine, restarting/exited is a failure, not-yet-created is still starting', () => {
+  assert.equal(workerFailure({}), null);
+  assert.equal(workerFailure({ worker: { state: 'created' } }), null);
+  assert.equal(workerFailure({ worker: { state: 'running' } }), null);
+  assert.equal(workerRunning({ worker: { state: 'running' } }), true);
+  assert.equal(workerRunning({}), false, 'ready requires the worker to be running');
+  assert.equal(workerRunning({ worker: { state: 'created' } }), false);
+  for (const state of ['restarting', 'exited', 'dead', 'paused']) {
+    assert.match(workerFailure({ worker: { state, exit: 139 } }), /worker is not running/, state);
+    assert.equal(workerRunning({ worker: { state } }), false, state);
+  }
+  assert.match(workerFailure({ worker: { state: 'running', health: 'unhealthy' } }), /health=unhealthy/);
+});
+
+test('docker-compose.yml: worker gets the settings ValidateOnStart needs, still hardened', () => {
+  const compose = readFileSync(path.join(repoRoot, 'docker-compose.yml'), 'utf8');
+  const worker = compose.slice(compose.indexOf('\n  worker:'), compose.indexOf('\n  web:'));
+  for (const key of ['Database__ConnectionString', 'Storage__Provider', 'Storage__Local__RootPath', 'MSSQL_SA_PASSWORD:?'])
+    assert.ok(worker.includes(key), key);
+  assert.ok(worker.includes('documents-data:/var/lib/enterprise-rag/documents'));
+  assert.ok(worker.includes('<<: *hardening'));
 });

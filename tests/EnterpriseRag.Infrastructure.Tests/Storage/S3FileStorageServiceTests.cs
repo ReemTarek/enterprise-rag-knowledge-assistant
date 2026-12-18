@@ -39,6 +39,22 @@ public sealed class S3FileStorageServiceTests : StorageContractTests, IDisposabl
     }
 
     [Fact]
+    public async Task ReadStream_Position_CountsBytesRead_WithoutThrowing()
+    {
+        var key = NewKey();
+        await Storage.SaveAsync(key, new MemoryStream(new byte[5000]), CancellationToken.None);
+
+        await using var read = await Storage.OpenReadAsync(key, CancellationToken.None);
+        Assert.Equal(0, read.Position);
+        var buffer = new byte[1200];
+        var n = await read.ReadAsync(buffer);
+        Assert.Equal(n, read.Position);
+        n += await read.ReadAsync(buffer);
+        Assert.Equal(n, read.Position);
+        Assert.Equal(5000, read.Length);
+    }
+
+    [Fact]
     public async Task Save_SendsServerSideEncryption_AndNoPublicAcl()
     {
         await Storage.SaveAsync(NewKey(), new MemoryStream([1, 2, 3]), CancellationToken.None);

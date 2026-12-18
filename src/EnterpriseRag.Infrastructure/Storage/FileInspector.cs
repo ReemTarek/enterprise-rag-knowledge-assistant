@@ -29,6 +29,9 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
     private const int HeaderLength = 8;
     private const int MaxEocdSearch = 65_557;
     private const int SniffBytes = 64 * 1024;
+    // The ratio rule targets bombs; small entries (a repetitive XML part) legitimately compress above 100:1 and are bounded by the totals anyway.
+    private const long RatioCheckMinLength = 1024 * 1024;
+    private const uint MaxCentralDirectoryBytes = 1024 * 1024;
 
     private static readonly byte[] PdfMagic = "%PDF-"u8.ToArray();
     private static readonly byte[] ZipMagic = [0x50, 0x4B, 0x03, 0x04];
@@ -99,8 +102,7 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
         {
             await storage.DeleteAsync(key, CancellationToken.None);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-                                       || ex.GetType().Name.Contains("Amazon", StringComparison.Ordinal))
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // best effort: the upload handler issues its own compensating delete, and the purge job sweeps leftovers
         }
@@ -138,10 +140,21 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
             if (!stored.CanSeek)
             {
                 // Non-seekable adapters (S3): spool to a temp file, never to memory. Bounded by the size cap.
+                var spoolOptions = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.ReadWrite,
+                    Share = FileShare.None,
+                    BufferSize = 81920,
+                    Options = FileOptions.DeleteOnClose | FileOptions.Asynchronous,
+                };
+                if (!OperatingSystem.IsWindows())
+                {
+                    spoolOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+
                 spool = new FileStream(
-                    Path.Combine(Path.GetTempPath(), "rag-" + Guid.NewGuid().ToString("N") + ".tmp"),
-                    FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
-                    FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+                    Path.Combine(Path.GetTempPath(), "rag-" + Guid.NewGuid().ToString("N") + ".tmp"), spoolOptions);
                 await stored.CopyToAsync(spool, ct);
                 spool.Position = 0;
                 seekable = spool;
@@ -166,6 +179,8 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
             throw new FileRejectedException(FileRejectionCodes.Corrupt);
         }
 
+        var enumerated = 0;
+
         zipStream.Position = 0;
         try
         {
@@ -174,13 +189,19 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
             ZipArchiveEntry? contentTypes = null, document = null;
             foreach (var entry in zip.Entries)
             {
+                if (++enumerated > MaxZipEntries)
+                {
+                    throw new FileRejectedException(FileRejectionCodes.Corrupt);
+                }
+
                 declaredTotal += entry.Length;
                 if (declaredTotal > MaxZipUncompressedBytes)
                 {
                     throw new FileRejectedException(FileRejectionCodes.TooLarge);
                 }
 
-                if (entry.Length > 0 && (entry.CompressedLength == 0 || entry.Length / entry.CompressedLength > MaxZipRatio))
+                if (entry.Length > 0 && (entry.CompressedLength == 0
+                    || (entry.Length >= RatioCheckMinLength && entry.Length / entry.CompressedLength > MaxZipRatio)))
                 {
                     throw new FileRejectedException(FileRejectionCodes.Corrupt);
                 }
@@ -203,7 +224,7 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
             Sniff(contentTypes);
             Sniff(document);
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or EndOfStreamException)
         {
             throw new FileRejectedException(FileRejectionCodes.Corrupt);
         }
@@ -239,7 +260,15 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
         {
             if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06)
             {
-                return BitConverter.ToUInt16(tail, i + 10) == ushort.MaxValue ? int.MaxValue : BitConverter.ToUInt16(tail, i + 10);
+                var count = BitConverter.ToUInt16(tail, i + 10);
+                var directorySize = BitConverter.ToUInt32(tail, i + 12);
+                // 0xFFFF / 0xFFFFFFFF are the zip64 markers; a Word package never needs zip64, and an oversized directory is hostile.
+                if (count == ushort.MaxValue || directorySize > MaxCentralDirectoryBytes)
+                {
+                    return int.MaxValue;
+                }
+
+                return count;
             }
         }
 
