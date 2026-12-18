@@ -137,6 +137,27 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
 - Production rate limits and lockout apply (`RateLimit__*` is not set). No TLS/HSTS in this profile: a TLS proxy in front
   is required before exposing it beyond loopback.
 
+## Document files (Phase 3)
+
+- **Keys** are generated from GUIDs only; both storage adapters re-validate them (allow-list of characters, no dots or
+  separators other than `/`, no empty segments, no Windows device names). Original file names are display metadata
+  (sanitised by the application) and never reach the file system or the object key.
+- **Inspection** (`FileInspector`) is the single place upload bytes are read: extension allow-list (pdf, docx, txt), magic
+  bytes (`%PDF-`, `PK\x03\x04`), 25 MiB cap enforced while streaming (reads at most one byte past the cap), SHA-256 while
+  copying, UTF-8 validity with no NUL bytes for text, and for DOCX: at most 1000 entries (read from the end-of-central-directory
+  record before the archive is parsed), declared uncompressed total at most 200 MB, per-entry ratio at most 100:1, and the
+  Word package entries must exist and inflate (only a 64 KiB prefix is ever decompressed). The partial object is deleted on
+  every rejection, failure or cancellation. A PDF is only checked for its magic bytes; it is not parsed here.
+- **Residual risks (documented, not mitigated in Phase 3)**: no antivirus (`IFileScanner` is a no-op extension point);
+  a valid-looking PDF or DOCX can still carry active content or exploit a downstream parser (Phase 4 must parse in a
+  sandbox with limits); a zip entry may declare sizes that differ from the real ones, which is why entries are never fully
+  inflated here; stored objects are not encrypted by the application (use disk encryption or S3 SSE, which the S3 adapter
+  requests with `AES256`).
+- **S3**: credentials come only from the SDK default chain (never configuration or git); bucket-level Block Public Access
+  and ACL-disabled ownership are deployment responsibilities.
+- **Purge**: runs as a system identity (no user, no ACL) in the Worker, idempotent, continues past individual failures and
+  logs only counts.
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments

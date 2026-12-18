@@ -1,7 +1,7 @@
 # Project Progress
 
 ## Current phase
-**Phase 3 (documents) in progress on branch `phase-3-documents`; Tasks 1-3 done (Task 3 review pending); containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
+**Phase 3 (documents) in progress on branch `phase-3-documents`; Tasks 1-4 done; containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
 build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
 Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
 (`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new
@@ -9,7 +9,7 @@ Arabic / Material Symbols from npm (OFL), no inline script and no third-party or
 project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Task 2: domain `Document` and
 `DocumentVersion` with lifecycle (reviewed clean). Task 3: application ports, options, validation and handlers (upload,
 replace version, rename, list, get, download, delete, purge), file-name sanitiser, and the minimal EF mapping plus
-migration `AddDocuments`; its review is pending. Task 4 (storage adapters, inspector, purge service) has not started.
+migration `AddDocuments` (reviewed). Task 4: local and S3 storage adapters (AWS SDK, tested against an in-process S3 stub, no cloud resource), the streaming `FileInspector` (magic bytes, DOCX zip limits, UTF-8 text, size cap), `DocumentPurgeService` in the Worker, `AddPersistence`/`AddDocumentStorage` registration split, Storage settings in Compose. Task 5 (API endpoints) has not started.
 A dependency advisory fix (Microsoft.Extensions.Identity.Core, Microsoft.Bcl.Cryptography) is also on this branch.
 Phase 2b below is complete and merged to `main`.
 
@@ -332,6 +332,10 @@ download and Processing->Deleting are done):
 - The purge ignores documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; add
   an orphan sweep later.
 - Delete and Replace have no `If-Match` by design.
+- Task 4: the S3 adapter has only run against an in-process stub (optional `Category=S3` smoke test needs a real endpoint);
+  local temp files left by a crash are not swept; PDFs are accepted on magic bytes alone and there is no antivirus
+  (docs/SECURITY.md "Document files"); the Worker has no health endpoint; the API does not yet register `AddDocumentStorage`
+  (Task 5).
 
 ## Failing tests/outstanding validation
 - None failing; no skipped or fixme E2E tests. Not yet validated: embedding model
@@ -340,5 +344,5 @@ download and Processing->Deleting are done):
 ## Next task
 0. Containerization: merged to `main` (done; README is the entry point).
 1. Phase 2b: merged to `main` (done).
-2. Phase 3: Tasks 1-3 done (Task 3 review pending); next Task 4 (storage adapters, file inspector, purge service),
-   then API, UI (upload, S3/local storage, versions, lifecycle + UI, include leave-KB and admin assign-owner), E2E/CI/docs.
+2. Phase 3: Tasks 1-4 done; next Task 5 (API endpoints; must call `AddDocumentStorage` and set `Storage__*` for the API),
+   then UI (upload, S3/local storage, versions, lifecycle + UI, include leave-KB and admin assign-owner), E2E/CI/docs.

@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\EnterpriseRag.Infrastructure\EnterpriseRag.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\EnterpriseRag.Application\EnterpriseRag.Application.csproj" />
+    <ProjectReference Include="..\..\src\EnterpriseRag.Worker\EnterpriseRag.Worker.csproj" />
     <ProjectReference Include="..\..\src\EnterpriseRag.Domain\EnterpriseRag.Domain.csproj" />
   </ItemGroup>
 
