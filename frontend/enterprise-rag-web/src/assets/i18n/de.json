@@ -273,6 +273,13 @@
         "done": "Hochgeladen",
         "error": "Fehlgeschlagen",
         "cancelled": "Abgebrochen"
+      },
+      "announce": {
+        "uploading": "{{name}} wird hochgeladen",
+        "queued": "{{name}} wird hochgeladen",
+        "done": "{{name}} hochgeladen",
+        "error": "Upload von {{name}} fehlgeschlagen",
+        "cancelled": "Upload von {{name}} abgebrochen"
       }
     },
     "precheck": {
@@ -294,8 +301,22 @@
       }
     },
     "failed": {
-      "hidden": "{{count}} fehlgeschlagene(r) Upload(s) ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
-      "shown": "{{count}} fehlgeschlagene(r) Upload(s) werden angezeigt. Sie können sie löschen.",
+      "hidden": {
+        "zero": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "one": "{{count}} fehlgeschlagener Upload ist ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "two": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "few": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "many": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "other": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag."
+      },
+      "shown": {
+        "zero": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "one": "{{count}} fehlgeschlagener Upload wird angezeigt. Sie können ihn löschen.",
+        "two": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "few": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "many": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "other": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen."
+      },
       "toggle": "Fehlgeschlagene Uploads anzeigen"
     },
     "rename": {

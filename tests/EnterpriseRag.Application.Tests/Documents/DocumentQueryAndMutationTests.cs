@@ -197,11 +197,11 @@ public class DocumentQueryAndMutationTests
         c.UpdatedAt = _h.Clock.UtcNow.AddMinutes(2);
         _h.SignInAs(viewer);
 
-        var all = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 1, 20, null), CancellationToken.None);
+        var all = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 1, 20, null, IncludeFailed: true), CancellationToken.None);
         Assert.Equal(3, all.TotalCount);
         Assert.Equal(["B", "C", "A"], all.Items.Select(i => i.Title)); // newest UpdatedAt first
 
-        var page2 = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 2, 2, null), CancellationToken.None);
+        var page2 = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 2, 2, null, IncludeFailed: true), CancellationToken.None);
         Assert.Equal(["A"], page2.Items.Select(i => i.Title));
         Assert.Equal(3, page2.TotalCount);
         Assert.Equal(2, page2.Page);
@@ -212,13 +212,37 @@ public class DocumentQueryAndMutationTests
         Assert.Equal(2, uploaded.TotalCount);
 
         var failed = await _h.ListDocuments().HandleAsync(
-            new ListDocumentsQuery(kb.Id, 1, 20, DocumentVersionStatus.Failed), CancellationToken.None);
+            new ListDocumentsQuery(kb.Id, 1, 20, DocumentVersionStatus.Failed, IncludeFailed: true), CancellationToken.None);
         Assert.Equal(["B"], failed.Items.Select(i => i.Title));
         Assert.Null(failed.Items[0].Versions); // list items carry only the current version
 
         _h.SignInAs(outsider);
         await Assert.ThrowsAsync<NotFoundException>(() =>
             _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 1, 20, null), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task List_ExcludesFailedFirstUploads_UnlessIncluded_AndCountsThem()
+    {
+        var (_, _, viewer, _, kb) = Seed();
+        _h.AddDocument(kb.Id, "Good", DocumentVersionStatus.Uploaded);
+        _h.AddDocument(kb.Id, "Broken", DocumentVersionStatus.Failed); // only version failed
+        _h.AddDocument(kb.Id, "Broken2", DocumentVersionStatus.Failed);
+        _h.AddDocument(kb.Id, "Mixed", DocumentVersionStatus.Uploaded, DocumentVersionStatus.Failed); // current stays v1
+        _h.SignInAs(viewer);
+
+        var def = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 1, 20, null), CancellationToken.None);
+        Assert.Equal(2, def.TotalCount);
+        Assert.Equal(["Good", "Mixed"], def.Items.Select(i => i.Title).Order());
+        Assert.Equal(2, def.FailedCount);
+
+        var all = await _h.ListDocuments().HandleAsync(new ListDocumentsQuery(kb.Id, 1, 20, null, IncludeFailed: true), CancellationToken.None);
+        Assert.Equal(4, all.TotalCount);
+        Assert.Equal(2, all.FailedCount);
+
+        var failedOnly = await _h.ListDocuments().HandleAsync(
+            new ListDocumentsQuery(kb.Id, 1, 20, DocumentVersionStatus.Failed), CancellationToken.None);
+        Assert.Equal(0, failedOnly.TotalCount); // failed first uploads stay hidden unless requested
     }
 
     [Fact]

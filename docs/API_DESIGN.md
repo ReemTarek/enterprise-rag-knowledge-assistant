@@ -145,7 +145,7 @@ Phase 3 versions stop at `Uploaded` (text extraction and indexing arrive in Phas
 | Method and route | Min role | Request | Response |
 |---|---|---|---|
 | `POST .../documents` | Editor | `multipart/form-data`: optional `title` field **before** the single `file` part | 201 + `Location` + `ETag` + `DocumentDto`; 400 not a valid request (no `file` part, other part names, malformed body, title over 4 KiB or invalid, title rules); 403; 404; 409 duplicate content in this knowledge base (`existingDocumentId`); 413; 415; 422; 429 |
-| `GET .../documents?page&pageSize&status` | Viewer | `status` is a version status name | 200 paged, most recently updated first; 400 unknown `status`; 404 |
+| `GET .../documents?page&pageSize&status&includeFailed` | Viewer | `status` is a version status name; `includeFailed` (default `false`) includes documents whose only version is `Failed` (the empty entry a rejected first upload leaves) | 200 paged (`items`, `page`, `pageSize`, `totalCount`, `failedCount`), most recently updated first; `totalCount` and paging exclude failed first uploads unless `includeFailed=true`; `failedCount` is how many the knowledge base holds, shown or not; 400 unknown `status`; 404 |
 | `GET .../documents/{documentId}` | Viewer | - | 200 + `ETag` with all versions; 404 |
 | `POST .../documents/{documentId}/versions` | Editor | same multipart body (`title` is ignored) | 201 + `Location` (the document) + new `ETag` + `DocumentDto`; same errors as the upload; a failed replace leaves the current version unchanged |
 | `GET .../documents/{documentId}/versions/{versionId}/content` | Viewer | - | 200 file stream (any finished version, old ones included); 404 unknown, other document/knowledge base, unfinished or failed version, or missing object |

@@ -17,7 +17,11 @@ export type QueueStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled
 export interface QueueItem {
   id: number;
   kbId: string;
-  file: File;
+  /** Display data survives the File: the File itself is released once the item settles. */
+  name: string;
+  size: number;
+  /** Only held while the item can still be sent (queued, uploading) or retried. */
+  file?: File;
   /** Set for a new version of an existing document. */
   replaceDocumentId?: string;
   status: QueueStatus;
@@ -102,7 +106,9 @@ export class UploadQueue implements OnDestroy {
       return {
         id: this.nextId++,
         kbId,
-        file,
+        name: file.name,
+        size: file.size,
+        file: problem ? undefined : file,
         replaceDocumentId,
         status: problem ? 'error' : 'queued',
         progress: 0,
@@ -118,7 +124,7 @@ export class UploadQueue implements OnDestroy {
     const item = this.find(id);
     if (!item || (item.status !== 'queued' && item.status !== 'uploading')) return;
     const wasUploading = item.status === 'uploading';
-    this.patch(id, { status: 'cancelled' });
+    this.patch(id, { status: 'cancelled', file: undefined });
     this.running.get(id)?.unsubscribe();
     this.running.delete(id);
     if (wasUploading) this.bump(); // the server may already have created the entry
@@ -168,11 +174,13 @@ export class UploadQueue implements OnDestroy {
 
   private start(item: QueueItem): void {
     this.patch(item.id, { status: 'uploading', progress: 0 });
+    const file = item.file;
+    if (!file) return;
     const upload$ = this.auth.ensureFreshToken(MIN_TOKEN_VALIDITY_MS).pipe(
       switchMap(() =>
         item.replaceDocumentId
-          ? this.api.replace(item.kbId, item.replaceDocumentId, item.file)
-          : this.api.upload(item.kbId, item.file),
+          ? this.api.replace(item.kbId, item.replaceDocumentId, file)
+          : this.api.upload(item.kbId, file),
       ),
       finalize(() => this.running.delete(item.id)),
     );
@@ -181,7 +189,12 @@ export class UploadQueue implements OnDestroy {
       upload$.subscribe({
         next: (event) => {
           if (event.kind === 'progress') this.patch(item.id, { progress: event.percent });
-          else this.patch(item.id, { status: 'done', progress: 100, document: event.document });
+          else this.patch(item.id, {
+              status: 'done',
+              progress: 100,
+              document: event.document,
+              file: undefined,
+            });
         },
         error: (e: unknown) => this.fail(item.id, e),
         complete: () => {
@@ -199,6 +212,7 @@ export class UploadQueue implements OnDestroy {
       status: 'error',
       errorKey: mapped.key,
       retryable: mapped.retryable,
+      ...(mapped.retryable ? {} : { file: undefined }), // only a retry needs the File again
       correlationId: err ? correlationIdFor(err) : undefined,
       existingDocumentId: err?.existingDocumentId,
     });

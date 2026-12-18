@@ -1,5 +1,5 @@
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
-import { ApiError, toApiError } from './api-error';
+import { ApiError, parseBlobError, toApiError } from './api-error';
 import { messageKeyFor } from './error-message';
 import { NETWORK_ERROR_TYPE, PROBLEM_TYPES, problemTypeForStatus } from './problem-details';
 
@@ -67,6 +67,30 @@ describe('ApiError / problem types', () => {
     expect(err.errors).toEqual({ name: ['Name is required.'] });
     expect(err.problem.detail).toBe('See errors.');
     expect(err.isPasswordChangeRequired).toBe(false);
+  });
+
+  it('ToApiError_BlobBody_IsParsedAsProblemDetails', async () => {
+    const body = {
+      type: PROBLEM_TYPES.notFound,
+      title: 'Not found',
+      status: 404,
+      correlationId: 'blob-cid',
+      code: 'gone',
+    };
+    const blobError = new HttpErrorResponse({
+      status: 404,
+      headers: new HttpHeaders({ 'X-Correlation-Id': 'header-cid' }),
+      error: new Blob([JSON.stringify(body)], { type: 'application/problem+json' }),
+    });
+    const err = toApiError(await parseBlobError(blobError));
+    expect(err.type).toBe(PROBLEM_TYPES.notFound);
+    expect(err.correlationId).toBe('blob-cid');
+    expect(err.code).toBe('gone');
+
+    const junk = await parseBlobError(
+      new HttpErrorResponse({ status: 500, error: new Blob(['<html>oops</html>']) }),
+    );
+    expect(toApiError(junk).type).toBe(PROBLEM_TYPES.internalError);
   });
 
   it('ToApiError_EmptyOrNonJsonBody_FallsBackToStatusAndHeader', () => {

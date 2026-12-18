@@ -51,6 +51,33 @@ function validationErrors(v: unknown): Record<string, string[]> | undefined {
   return out;
 }
 
+/**
+ * A request made with `responseType: 'blob'` delivers even its error body as a Blob. This reads that Blob as text and,
+ * when it is JSON, returns the same response with the parsed body so toApiError can recover code/correlationId.
+ * Anything else (not a Blob, unreadable, not JSON) is returned unchanged.
+ */
+export async function parseBlobError(response: HttpErrorResponse): Promise<HttpErrorResponse> {
+  if (!(response.error instanceof Blob)) return response;
+  try {
+    const parsed: unknown = JSON.parse(await response.error.text());
+    return new HttpErrorResponse({
+      error: isRecord(parsed) ? parsed : null,
+      headers: response.headers,
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url ?? undefined,
+    });
+  } catch {
+    return new HttpErrorResponse({
+      error: null,
+      headers: response.headers,
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url ?? undefined,
+    });
+  }
+}
+
 /** Statuses a proxy/gateway uses when the upstream API is down or unreachable. */
 const GATEWAY_STATUSES = new Set([502, 503, 504]);
 

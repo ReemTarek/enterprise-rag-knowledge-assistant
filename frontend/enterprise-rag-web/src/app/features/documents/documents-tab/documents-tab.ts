@@ -3,6 +3,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -32,7 +35,7 @@ import { FileSaver } from '../file-saver';
 import { FileSizePipe } from '../file-size.pipe';
 import { RenameDialog, RenameDialogData } from '../rename-dialog/rename-dialog';
 import { Dropzone } from '../upload/dropzone';
-import { UploadQueue } from '../upload-queue.service';
+import { QueueItem, QueueStatus, UploadQueue } from '../upload-queue.service';
 import {
   VersionHistoryDialog,
   VersionHistoryDialogData,
@@ -50,8 +53,9 @@ type ConflictKind = 'changed' | 'required';
  * and delete controls. Controls a role may not use are not rendered (not just disabled). This is presentation only:
  * the server enforces every rule, and a 403 on any action removes the mutating controls here as well.
  *
- * A rejected first upload leaves an empty `Failed` document entry on the server. Those are hidden from the default
- * list and counted in a notice with a toggle, so they can still be found and deleted.
+ * A rejected first upload leaves an empty `Failed` document entry on the server. The server leaves those out of the
+ * list (and its total) unless `includeFailed` is sent; the notice count comes from the server too. A toggle asks for
+ * them, so they can still be found and deleted.
  */
 @Component({
   selector: 'app-documents-tab',
@@ -68,6 +72,10 @@ type ConflictKind = 'changed' | 'required';
   ],
   providers: [UploadQueue, { provide: MatPaginatorIntl, useClass: TranslatedPaginatorIntl }],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:dragover)': 'onDocumentDrag($event)',
+    '(document:drop)': 'onDocumentDrag($event)',
+  },
   styleUrl: './documents-tab.scss',
   templateUrl: './documents-tab.html',
 })
@@ -82,6 +90,8 @@ export class DocumentsTab {
   private readonly snack = inject(MatSnackBar);
   private readonly transloco = inject(TranslocoService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   protected readonly queue = inject(UploadQueue);
   protected readonly lang = inject(LanguageService).current;
 
@@ -103,16 +113,23 @@ export class DocumentsTab {
   protected readonly actionErrorKey = signal<string | null>(null);
 
   protected readonly canWrite = computed(() => this.role() !== 'Viewer' && !this.denied());
-  protected readonly failedCount = computed(() => this.items().filter(isFailedUpload).length);
-  protected readonly visible = computed(() =>
-    this.showFailed() ? this.items() : this.items().filter((d) => !isFailedUpload(d)),
-  );
+  /** Failed first uploads in the knowledge base, as counted by the server (not just the loaded page). */
+  protected readonly failedCount = signal(0);
+  /** Text for the polite live region: upload state changes. */
+  protected readonly announcement = signal('');
   protected readonly isFailedUpload = isFailedUpload;
+  protected readonly isolate = isolate;
   protected readonly fileTypeOf = fileTypeOf;
+  /** Plural form of the failed-uploads notice for the active language (CLDR category, keyed per category). */
+  protected readonly failedNoticeKey = computed(() => {
+    const category = new Intl.PluralRules(this.lang()).select(this.failedCount());
+    return `documents.failed.${this.showFailed() ? 'shown' : 'hidden'}.${category}`;
+  });
   protected readonly hasQueue = computed(() => this.queue.items().length > 0);
 
   private request?: Subscription;
   private loadedFor = '';
+  private readonly seenStatus = new Map<number, QueueStatus>();
 
   constructor() {
     this.destroyRef.onDestroy(() => this.request?.unsubscribe());
@@ -128,6 +145,11 @@ export class DocumentsTab {
         this.load();
       });
     });
+    // Announce upload state changes (started, finished, failed, cancelled) to assistive technology.
+    effect(() => {
+      const items = this.queue.items();
+      untracked(() => this.announce(items));
+    });
     // An upload settled (done, failed on the server, or cancelled mid-flight): the list may have changed.
     effect(() => {
       const changes = this.queue.changes();
@@ -138,19 +160,34 @@ export class DocumentsTab {
   protected load(quiet = false): void {
     this.request?.unsubscribe();
     if (!quiet) this.state.set('loading');
-    this.request = this.api.list(this.kbId(), this.pageIndex() + 1, this.pageSize()).subscribe({
-      next: (paged) => {
-        this.items.set(paged.items);
-        this.total.set(paged.totalCount);
-        this.state.set('ready');
-      },
-      error: (e: unknown) => {
-        const err = asApiError(e);
-        this.errorKey.set(err ? messageKeyFor(err) : 'errors.generic');
-        this.correlationId.set(err ? correlationIdFor(err) : undefined);
-        this.state.set('error');
-      },
-    });
+    this.request = this.api
+      .list(this.kbId(), this.pageIndex() + 1, this.pageSize(), undefined, this.showFailed())
+      .subscribe({
+        next: (paged) => {
+          // The page vanished (its last row was deleted): step back to the last page that still exists.
+          if (paged.items.length === 0 && this.pageIndex() > 0) {
+            const last = Math.max(0, Math.ceil(paged.totalCount / this.pageSize()) - 1);
+            this.pageIndex.set(Math.min(this.pageIndex() - 1, last));
+            this.load(true);
+            return;
+          }
+          this.items.set(paged.items);
+          this.total.set(paged.totalCount);
+          this.failedCount.set(paged.failedCount ?? 0);
+          this.state.set('ready');
+        },
+        error: (e: unknown) => {
+          const err = asApiError(e);
+          this.correlationId.set(err ? correlationIdFor(err) : undefined);
+          if (quiet && this.state() === 'ready') {
+            // A background refresh failed: keep what is on screen and say so, instead of replacing the list.
+            this.actionErrorKey.set(err ? messageKeyFor(err) : 'errors.generic');
+            return;
+          }
+          this.errorKey.set(err ? messageKeyFor(err) : 'errors.generic');
+          this.state.set('error');
+        },
+      });
   }
 
   protected reload(): void {
@@ -167,6 +204,17 @@ export class DocumentsTab {
 
   protected toggleFailed(shown: boolean): void {
     this.showFailed.set(shown);
+    this.pageIndex.set(0);
+    this.load(true);
+  }
+
+  /** A file dropped outside the dropzone would make the browser open it and leave the app: swallow file drags. */
+  protected onDocumentDrag(event: Event): void {
+    const types = (event as DragEvent).dataTransfer?.types;
+    if (!types || !Array.from(types).includes('Files')) return;
+    event.preventDefault();
+    const transfer = (event as DragEvent).dataTransfer;
+    if (event.type === 'dragover' && transfer) transfer.dropEffect = 'none';
   }
 
   // --- upload ---------------------------------------------------------------------------------------------------
@@ -174,6 +222,29 @@ export class DocumentsTab {
   protected onFiles(files: File[]): void {
     if (!this.canWrite()) return;
     this.queue.add(this.kbId(), files);
+  }
+
+  protected cancelUpload(id: number): void {
+    this.queue.cancel(id);
+    this.restoreFocus(() => this.queueButton(id, 'dismiss-upload'));
+  }
+
+  protected retryUpload(id: number): void {
+    this.queue.retry(id);
+    this.restoreFocus(() => this.queueButton(id, 'cancel-upload'));
+  }
+
+  protected dismissUpload(id: number): void {
+    const list = this.queue.items();
+    const index = list.findIndex((i) => i.id === id);
+    const neighbour = list[index + 1] ?? list[index - 1];
+    this.queue.dismiss(id);
+    this.restoreFocus(() => (neighbour ? this.queueButton(neighbour.id) : null));
+  }
+
+  protected clearFinished(): void {
+    this.queue.clearFinished();
+    this.restoreFocus(() => null);
   }
 
   protected onReplaceFile(doc: KbDocument, input: HTMLInputElement): void {
@@ -280,6 +351,50 @@ export class DocumentsTab {
         },
         error: (e: unknown) => this.onActionError(e),
       });
+  }
+
+  private announce(items: readonly QueueItem[]): void {
+    const messages: string[] = [];
+    const seen = new Set<number>();
+    for (const item of items) {
+      seen.add(item.id);
+      const previous = this.seenStatus.get(item.id);
+      this.seenStatus.set(item.id, item.status);
+      if (previous === item.status || item.status === 'queued') continue;
+      messages.push(
+        this.transloco.translate(`documents.queue.announce.${item.status}`, {
+          name: isolate(item.name),
+        }),
+      );
+    }
+    for (const id of this.seenStatus.keys()) if (!seen.has(id)) this.seenStatus.delete(id);
+    if (messages.length > 0) this.announcement.set(messages.join(' '));
+  }
+
+  /** A queue button of one item (the first one when `testId` is omitted). */
+  private queueButton(id: number, testId?: string): HTMLElement | null {
+    const row = this.host.querySelector(`[data-queue-id="${id}"]`);
+    const selector = testId ? `[data-testid="${testId}"]` : 'button';
+    return row?.querySelector<HTMLElement>(selector) ?? row?.querySelector<HTMLElement>('button') ?? null;
+  }
+
+  /**
+   * The button that was just used disappears (or its item does): after the next render, focus the preferred element,
+   * else the file picker, else the heading, so keyboard focus never drops to the page start.
+   */
+  private restoreFocus(preferred: () => HTMLElement | null): void {
+    afterNextRender(
+      () => {
+        const active = document.activeElement;
+        if (active && active !== document.body && this.host.contains(active)) return;
+        const target =
+          preferred() ??
+          this.host.querySelector<HTMLElement>('[data-testid="choose-files"]') ??
+          this.host.querySelector<HTMLElement>('h2');
+        target?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   private onActionError(e: unknown): void {

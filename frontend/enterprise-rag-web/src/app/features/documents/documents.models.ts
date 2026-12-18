@@ -1,3 +1,5 @@
+import { Paged } from '../knowledge-bases/kb.models';
+
 /** Version statuses exactly as the API serialises them (docs/API_DESIGN.md "Documents"). */
 export const DOCUMENT_VERSION_STATUSES = [
   'Pending',
@@ -37,6 +39,11 @@ export interface KbDocument {
   updatedAt: string | null;
   rowVersion: string;
   versions?: DocumentVersion[] | null;
+}
+
+/** The document page. `failedCount` is how many failed first uploads the knowledge base holds (shown or not). */
+export interface DocumentList extends Paged<KbDocument> {
+  failedCount: number;
 }
 
 export interface DocumentWithEtag {

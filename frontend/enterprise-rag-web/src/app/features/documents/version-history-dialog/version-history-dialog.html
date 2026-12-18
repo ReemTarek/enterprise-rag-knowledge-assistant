@@ -71,7 +71,7 @@
                       [disabled]="downloading() !== null"
                       [attr.aria-label]="
                         'documents.versions.downloadVersion'
-                          | transloco: { version: v.versionNumber, name: v.originalFileName }
+                          | transloco: { version: v.versionNumber, name: isolate(v.originalFileName) }
                       "
                       (click)="download(v)"
                     >

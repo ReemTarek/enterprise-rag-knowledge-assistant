@@ -27,7 +27,7 @@ describe('DocumentsTab', () => {
   let dialogOpen: ReturnType<typeof vi.fn>;
   let saver: { save: ReturnType<typeof vi.fn> };
 
-  function create(role: KbRole, docs: KbDocument[] = [makeDoc()]) {
+  function create(role: KbRole, docs: KbDocument[] = [makeDoc()], listOver = {}) {
     dialogOpen = vi.fn(() => ({ afterClosed: () => of(dialogResult) }));
     saver = { save: vi.fn() };
     TestBed.configureTestingModule({
@@ -45,11 +45,31 @@ describe('DocumentsTab', () => {
     fixture.componentRef.setInput('kbId', KB);
     fixture.componentRef.setInput('role', role);
     fixture.detectChanges();
-    answerList(docs);
+    answerList(docs, listOver);
     return fixture;
   }
-  const answerList = (docs: KbDocument[], over = {}) =>
-    ctrl.expectOne((r) => r.url === BASE && r.method === 'GET').flush(pagedDocs(docs, over));
+  const answerList = (docs: KbDocument[], over = {}) => {
+    const req = ctrl.expectOne((r) => r.url === BASE && r.method === 'GET');
+    req.flush(pagedDocs(docs, over));
+    return req.request;
+  };
+  const failedDoc = () =>
+    makeDoc({
+      id: 'f1',
+      title: 'broken',
+      status: 'Failed',
+      currentVersionId: null,
+      currentVersion: null,
+    });
+  const inst = (f: ReturnType<typeof create>) =>
+    f.componentInstance as unknown as { onPage(e: unknown): void };
+  const focusOn = async (f: ReturnType<typeof create>, testId: string, index = 0) => {
+    document.body.appendChild(el(f));
+    const target = qa(f, testId)[index];
+    target.focus();
+    expect(document.activeElement).toBe(target);
+    return target;
+  };
   const el = (f: ReturnType<typeof create>) => f.nativeElement as HTMLElement;
   const q = (f: ReturnType<typeof create>, id: string) =>
     el(f).querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -223,26 +243,171 @@ describe('DocumentsTab', () => {
     expect(isolated).toContain(arabic);
   });
 
-  it('Documents_FailedFirstUploads_HiddenByDefault_WithToggleAndNotice', async () => {
-    const failed = makeDoc({
-      id: 'f1',
-      title: 'broken',
-      status: 'Failed',
-      currentVersionId: null,
-      currentVersion: null,
-    });
-    const f = create('Editor', [makeDoc(), failed]);
+  it('Documents_FailedFirstUploads_ServerExcludes_NoticeFromServerCount_ToggleReloads', async () => {
+    const f = create('Editor', [makeDoc()], { failedCount: 2 });
     await settle(f);
     expect(qa(f, 'document-row')).toHaveLength(1);
-    expect(q(f, 'failed-notice')!.textContent).toContain('1');
+    expect(q(f, 'failed-notice')!.textContent).toContain('2 failed uploads are hidden');
+
     q(f, 'show-failed')!.querySelector('input')!.click();
     await settle(f);
+    const req = ctrl.expectOne((r) => r.url === BASE && r.method === 'GET');
+    expect(req.request.params.get('includeFailed')).toBe('true');
+    expect(req.request.params.get('page')).toBe('1');
+    req.flush(pagedDocs([makeDoc(), failedDoc()], { failedCount: 2 }));
+    await settle(f);
     expect(qa(f, 'document-row')).toHaveLength(2);
+    expect(q(f, 'failed-notice')!.textContent).toContain('Showing 2 failed uploads');
     expect(el(f).textContent).toContain('Upload failed');
     // A failed entry offers delete (cleanup) but no download or versions.
     const row = qa(f, 'document-row')[1];
     expect(row.querySelector('[data-testid="delete"]')).not.toBeNull();
     expect(row.querySelector('[data-testid="download"]')).toBeNull();
+  });
+
+  it('Documents_FailedNotice_UsesPluralForms', async () => {
+    const f = create('Editor', [makeDoc()], { failedCount: 1 });
+    await settle(f);
+    expect(q(f, 'failed-notice')!.textContent).toContain('1 failed upload is hidden');
+  });
+
+  it('Documents_DeletingTheLastRowOfTheLastPage_StepsBackAndReloads', async () => {
+    const f = create('Editor', [makeDoc()], { totalCount: 1 });
+    await settle(f);
+    inst(f).onPage({ pageIndex: 1, pageSize: 25, length: 26 });
+    await settle(f);
+    const page2 = ctrl.expectOne((r) => r.url === BASE && r.method === 'GET');
+    expect(page2.request.params.get('page')).toBe('2');
+    page2.flush(pagedDocs([makeDoc()], { page: 2, totalCount: 26 }));
+    await settle(f);
+
+    dialogResult = true;
+    q(f, 'delete')!.click();
+    await settle(f);
+    ctrl.expectOne(`${BASE}/${DOC_ID}`).flush(null, { status: 204, statusText: 'No Content' });
+    await settle(f);
+    const empty = ctrl.expectOne((r) => r.url === BASE && r.method === 'GET');
+    expect(empty.request.params.get('page')).toBe('2');
+    empty.flush(pagedDocs([], { page: 2, totalCount: 25 }));
+    await settle(f);
+    const back = ctrl.expectOne((r) => r.url === BASE && r.method === 'GET');
+    expect(back.request.params.get('page')).toBe('1');
+    back.flush(pagedDocs([makeDoc({ id: 'x', title: 'Kept' })], { totalCount: 25 }));
+    await settle(f);
+    expect(q(f, 'document-row')!.textContent).toContain('Kept');
+    expect(q(f, 'documents-error')).toBeNull();
+  });
+
+  it('Documents_QuietReloadFailure_KeepsListAndShowsActionError', async () => {
+    const f = create('Editor');
+    await settle(f);
+    dialogResult = true;
+    q(f, 'delete')!.click();
+    await settle(f);
+    ctrl.expectOne(`${BASE}/${DOC_ID}`).flush(null, { status: 204, statusText: 'No Content' });
+    await settle(f);
+    ctrl
+      .expectOne((r) => r.url === BASE && r.method === 'GET')
+      .flush(
+        { type: PROBLEM_TYPES.internalError, title: 'x', status: 500, correlationId: 'cq-1' },
+        { status: 500, statusText: 'x' },
+      );
+    await settle(f);
+    expect(q(f, 'documents-error')).toBeNull();
+    expect(qa(f, 'document-row')).toHaveLength(1); // the list stays
+    expect(q(f, 'documents-action-error')!.textContent).toContain('cq-1');
+  });
+
+  it('Documents_UploadStateChanges_AreAnnouncedInAPoliteLiveRegion', async () => {
+    const f = create('Editor');
+    await settle(f);
+    const live = q(f, 'upload-live')!;
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+
+    await pick(f, fakeFile('new.txt', 10));
+    expect(live.textContent).toContain('Uploading');
+    expect(live.textContent).toContain('new.txt');
+    lastPost().flush(makeDoc({ id: 'n1', title: 'new' }));
+    await settle(f);
+    answerList([makeDoc()]);
+    await settle(f);
+    expect(live.textContent).toContain('uploaded');
+
+    await pick(f, fakeFile('bad.exe', 10));
+    expect(live.textContent).toContain('failed');
+  });
+
+  it('Documents_Dismiss_MovesFocusToTheNextItem_ThenToTheDropzone', async () => {
+    const f = create('Editor');
+    await settle(f);
+    await pick(f, fakeFile('a.exe', 10), fakeFile('b.exe', 10));
+    const first = await focusOn(f, 'dismiss-upload', 0);
+    first.click();
+    await settle(f);
+    expect(document.activeElement).toBe(qa(f, 'dismiss-upload')[0]);
+    expect(qa(f, 'queue-item')).toHaveLength(1);
+    qa(f, 'dismiss-upload')[0].click();
+    await settle(f);
+    expect(document.activeElement).toBe(q(f, 'choose-files'));
+  });
+
+  it('Documents_Cancel_MovesFocusToTheDismissButtonOfTheSameItem', async () => {
+    const f = create('Editor');
+    await settle(f);
+    await pick(f, fakeFile('a.pdf', 10));
+    const post = lastPost();
+    const cancel = await focusOn(f, 'cancel-upload');
+    cancel.click();
+    await settle(f);
+    expect(post.cancelled).toBe(true);
+    answerList([makeDoc()]); // a cancelled in-flight upload refreshes the list
+    await settle(f);
+    expect(document.activeElement).toBe(q(f, 'dismiss-upload'));
+  });
+
+  it('Documents_Retry_MovesFocusToTheCancelButtonOfTheSameItem', async () => {
+    const f = create('Editor');
+    await settle(f);
+    await pick(f, fakeFile('a.pdf', 10));
+    lastPost().error(new ProgressEvent('error'));
+    await settle(f);
+    const retry = await focusOn(f, 'retry-upload');
+    retry.click();
+    await settle(f);
+    expect(document.activeElement).toBe(q(f, 'cancel-upload'));
+    lastPost().flush(makeDoc());
+    await settle(f);
+    answerList([makeDoc()]);
+  });
+
+  it('Documents_FileDroppedOutsideTheDropzone_DoesNotNavigateAway', async () => {
+    const f = create('Viewer');
+    await settle(f);
+    const drop = new Event('drop', { cancelable: true, bubbles: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'] } });
+    document.body.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+
+    const text = new Event('drop', { cancelable: true, bubbles: true });
+    Object.defineProperty(text, 'dataTransfer', { value: { types: ['text/plain'] } });
+    document.body.dispatchEvent(text);
+    expect(text.defaultPrevented).toBe(false);
+
+    f.destroy();
+    const after = new Event('drop', { cancelable: true, bubbles: true });
+    Object.defineProperty(after, 'dataTransfer', { value: { types: ['Files'] } });
+    document.body.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false); // only while the tab is active
+  });
+
+  it('Documents_NamesInAriaLabels_AreBidiIsolated', async () => {
+    const f = create('Editor', [makeDoc({ title: 'Plan' })]);
+    await settle(f);
+    expect(q(f, 'delete')!.getAttribute('aria-label')).toContain('\u2068Plan\u2069');
+    expect(q(f, 'download')!.getAttribute('aria-label')).toContain('\u2068Plan\u2069');
+    await pick(f, fakeFile('a.exe', 10));
+    expect(q(f, 'dismiss-upload')!.getAttribute('aria-label')).toContain('\u2068a.exe\u2069');
   });
 
   it('Documents_Download_UsesAuthenticatedBlob_AndSavesWithFileName', async () => {

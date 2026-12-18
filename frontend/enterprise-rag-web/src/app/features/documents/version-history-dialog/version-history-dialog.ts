@@ -7,6 +7,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { asApiError, correlationIdFor, messageKeyFor } from '../../../core/api/error-message';
 import '../../../core/i18n/locale-data';
 import { LanguageService } from '../../../core/i18n/language.service';
+import { isolate } from '../../../shared/bidi/isolate';
 import { ErrorBanner } from '../../../shared/error-banner/error-banner';
 import { DocumentsApi } from '../documents.api';
 import { ACCEPT_ATTRIBUTE, DocumentVersion, isDownloadable } from '../documents.models';
@@ -50,6 +51,7 @@ export class VersionHistoryDialog {
     inject<MatDialogRef<VersionHistoryDialog, VersionHistoryDialogResult>>(MatDialogRef);
   protected readonly data = inject<VersionHistoryDialogData>(MAT_DIALOG_DATA);
   protected readonly lang = inject(LanguageService).current;
+  protected readonly isolate = isolate;
 
   protected readonly accept = ACCEPT_ATTRIBUTE;
   protected readonly state = signal<State>('loading');

@@ -392,11 +392,14 @@ public sealed class DocumentPersistenceTests(SqlServerFixture fixture)
         await using (var scope = sp.CreateAsyncScope())
         {
             var list = scope.ServiceProvider.GetRequiredService<ListDocumentsHandler>();
-            var all = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, null), CancellationToken.None);
+            var all = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, null, IncludeFailed: true), CancellationToken.None);
             Assert.Equal(4, all.TotalCount);
+            var visible = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, null), CancellationToken.None);
+            Assert.Equal(2, visible.TotalCount); // failed first uploads are hidden by default
+            Assert.Equal(2, visible.FailedCount);
             var uploaded = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, DocumentVersionStatus.Uploaded), CancellationToken.None);
             Assert.Equal(new[] { first.Id, winner!.Id }.Order(), uploaded.Items.Select(d => d.Id).Order());
-            var failed = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, DocumentVersionStatus.Failed), CancellationToken.None);
+            var failed = await list.HandleAsync(new ListDocumentsQuery(kb.Id, 1, 10, DocumentVersionStatus.Failed, IncludeFailed: true), CancellationToken.None);
             Assert.Equal(2, failed.TotalCount);
             var details = scope.ServiceProvider.GetRequiredService<GetDocumentHandler>();
             foreach (var item in failed.Items)

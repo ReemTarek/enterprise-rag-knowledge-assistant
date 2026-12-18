@@ -273,6 +273,13 @@
         "done": "Uploaded",
         "error": "Failed",
         "cancelled": "Cancelled"
+      },
+      "announce": {
+        "uploading": "Uploading {{name}}",
+        "queued": "Uploading {{name}}",
+        "done": "{{name}} uploaded",
+        "error": "Upload of {{name}} failed",
+        "cancelled": "Upload of {{name}} cancelled"
       }
     },
     "precheck": {
@@ -294,8 +301,22 @@
       }
     },
     "failed": {
-      "hidden": "{{count}} failed upload(s) are hidden. A rejected first upload leaves an empty entry.",
-      "shown": "Showing {{count}} failed upload(s). You can delete them.",
+      "hidden": {
+        "zero": "{{count}} failed uploads are hidden. A rejected first upload leaves an empty entry.",
+        "one": "{{count}} failed upload is hidden. A rejected first upload leaves an empty entry.",
+        "two": "{{count}} failed uploads are hidden. A rejected first upload leaves an empty entry.",
+        "few": "{{count}} failed uploads are hidden. A rejected first upload leaves an empty entry.",
+        "many": "{{count}} failed uploads are hidden. A rejected first upload leaves an empty entry.",
+        "other": "{{count}} failed uploads are hidden. A rejected first upload leaves an empty entry."
+      },
+      "shown": {
+        "zero": "Showing {{count}} failed uploads. You can delete them.",
+        "one": "Showing {{count}} failed upload. You can delete it.",
+        "two": "Showing {{count}} failed uploads. You can delete them.",
+        "few": "Showing {{count}} failed uploads. You can delete them.",
+        "many": "Showing {{count}} failed uploads. You can delete them.",
+        "other": "Showing {{count}} failed uploads. You can delete them."
+      },
       "toggle": "Show failed uploads"
     },
     "rename": {

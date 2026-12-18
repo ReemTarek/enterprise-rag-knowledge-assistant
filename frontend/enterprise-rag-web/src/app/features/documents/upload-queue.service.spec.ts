@@ -206,6 +206,27 @@ describe('UploadQueue', () => {
     expect(queue.changes()).toBeGreaterThan(before);
   });
 
+  it('UploadQueue_ReleasesFileOnceSettled_KeepsItForRetryableErrors', () => {
+    queue.add(KB, [fakeFile('ok.pdf', 11), fakeFile('rej.pdf', 12), fakeFile('net.pdf', 13), fakeFile('c.pdf', 14)]);
+    start().flush(makeDoc());
+    fail(start(), 422, PROBLEM_TYPES.fileRejected, { code: 'corrupt' });
+    start().error(new ProgressEvent('error'));
+    queue.cancel(queue.items()[3].id);
+    const [done, rejected, network, cancelled] = queue.items();
+    expect(done.file).toBeUndefined();
+    expect(rejected.file).toBeUndefined();
+    expect(cancelled.file).toBeUndefined();
+    expect(network.file).toBeDefined(); // a retry needs it
+    expect([done.name, done.size]).toEqual(['ok.pdf', 11]);
+    expect([rejected.name, rejected.size]).toEqual(['rej.pdf', 12]);
+    expect([cancelled.name, cancelled.size]).toEqual(['c.pdf', 14]);
+
+    queue.retry(network.id);
+    start().flush(makeDoc());
+    expect(queue.items()[2].file).toBeUndefined();
+    expect(queue.items()[2].status).toBe('done');
+  });
+
   it('UploadQueue_Dismiss_RemovesFinishedItems', () => {
     queue.add(KB, [fakeFile('a.exe')]);
     queue.dismiss(queue.items()[0].id);

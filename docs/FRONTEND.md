@@ -405,9 +405,23 @@ from the loaded KB as an input and is presentation only).
   (new version), rename and delete. Mutating controls are not rendered for a Viewer (absent from the DOM), and a 403 on
   any action sets `denied`, which removes them for editors whose role was lowered. The server is the only authority.
 - **Failed first uploads**: a rejected first upload leaves an empty `Failed` document row on the server. Decision: the
-  default list hides documents whose only version is `Failed` and shows a notice with the count and a "Show failed uploads"
-  toggle (the rows can then be deleted; they offer no download or versions). The filter is client-side on the loaded
-  page, so the paginator total still counts them. A server-side exclusion or auto-cleanup would be a backend change.
+  server leaves documents whose only version is `Failed` out of the list (`includeFailed=false`, the default), so
+  `totalCount` and the paginator are right. The notice ("N failed uploads are hidden") uses the server's `failedCount`
+  (all such entries in the KB, not just the loaded page) and offers a "Show failed uploads" toggle, which reloads from
+  page 1 with `includeFailed=true` (the rows can then be deleted; they offer no download or versions). The notice text
+  is pluralised per CLDR category with separate keys (`documents.failed.hidden.{zero,one,two,few,many,other}`, same
+  for `shown`), chosen with `Intl.PluralRules` for the active language. Auto-cleanup would be a backend change.
+- **List refreshes**: after the last row of the last page is deleted the tab steps the page index back and reloads. A
+  quiet reload (after an upload settles, a delete, the toggle) that fails keeps the list on screen and shows the action
+  error banner instead of the full error panel; only a load that has nothing to show yet uses the panel.
+- **Accessibility of the queue**: a polite `role="status"` live region (`upload-live`) announces started, uploaded,
+  failed and cancelled uploads; when Cancel, Retry or Dismiss removes the focused button, focus moves to the same
+  item's next button, the neighbouring item, the file picker, or the heading. Names put into translated strings or
+  `aria-label`s go through `isolate()` (FSI/PDI). While the tab is active a file dropped outside the dropzone is
+  swallowed (no navigation to the file); the dropzone ignores `dragleave` into its own children (no flicker) and uses
+  an id unique per instance for `aria-describedby`.
+- **Memory**: a queue item keeps only name and size once it settles; the `File` is held while queued or uploading, and
+  for errors where a retry can help.
 - **Upload queue** (`UploadQueue`, provided per tab, so leaving the tab cancels what is running): picker button (real
   `<button>`, `aria-describedby` on the limits text) and drag and drop; several files queue up and go one at a time
   (concurrency 1). Each item shows a determinate `progressbar` (name in the label), Cancel (unsubscribing aborts the
@@ -423,7 +437,9 @@ from the loaded KB as an input and is presentation only).
 - **Versions dialog**: list (newest first, "Current" marker, status, size, date), download of any finished version, and
   for editors a picker that closes the dialog with the chosen file, which the tab queues as a replace.
 - **Download**: `HttpClient` blob request with the bearer header (no token in any URL), then `FileSaver` (object URL on
-  a temporary `a[download]`, revoked right after the click). The whole file is held in memory (at most 25 MB).
+  a temporary `a[download]`, revoked right after the click; bidi control characters are stripped from the file name).
+  The whole file is held in memory (at most 25 MB). A failed blob request has its error body (a Blob) parsed as problem
+  details by the auth interceptor (`parseBlobError`), so `code` and `correlationId` survive.
 - **Rename**: dialog, then `PATCH` with `If-Match: "<rowVersion>"` of the list entry. 412 (changed elsewhere) and 428 show
   the same reload banner as the KB edit; nothing is overwritten.
 - **Delete**: confirm dialog (Cancel focused), then `DELETE`; the files are purged by the Worker after the grace window.
@@ -450,8 +466,8 @@ from the loaded KB as an input and is presentation only).
   approximated (axe scans and accessible-name locators). The manual checklist below stays for visual review.
 - D6 (deferred): pressing browser Back while the one-time temporary-password dialog is open changes the route behind
   it; the dialog stays open on purpose (`closeOnNavigation: false`), so the password cannot be lost unseen. Harmless.
-- Documents: the list cannot show the uploader (not in the DTO); failed-first-upload hiding is per loaded page; downloads are
-  buffered in memory; cancelling an upload mid-flight may leave a server-side Failed entry (hidden by default).
+- Documents: the list cannot show the uploader (not in the DTO); failed first uploads are excluded server-side (`includeFailed`); downloads are
+  buffered in memory; cancelling an upload mid-flight may leave a server-side Failed entry (hidden by default; Safari's immediate object-URL revoke and the refresh-failure E2E are Task 7 notes).
 - The deferred per-task review items are listed in `docs/PROJECT_PROGRESS.md`.
 
 ## User manual checklist (visual verification)

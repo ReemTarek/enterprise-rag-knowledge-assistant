@@ -41,6 +41,7 @@ export const pagedDocs = (items: KbDocument[], over = {}) => ({
   page: 1,
   pageSize: 25,
   totalCount: items.length,
+  failedCount: 0,
   ...over,
 });
 

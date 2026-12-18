@@ -276,6 +276,10 @@ public sealed class DocumentEndpointsTests(ApiDatabaseFixture db) : IAsyncLifeti
         var indexed = await JsonAsync(await SendAsync(_client, HttpMethod.Get, $"{DocsUrl(kb)}?status=Indexed", owner.Token));
         Assert.Equal(0, indexed.GetProperty("totalCount").GetInt32());
 
+        var withFailed = await JsonAsync(await SendAsync(_client, HttpMethod.Get, $"{DocsUrl(kb)}?includeFailed=true", owner.Token));
+        Assert.Equal(3, withFailed.GetProperty("totalCount").GetInt32());
+        Assert.Equal(0, withFailed.GetProperty("failedCount").GetInt32());
+
         foreach (var bad in new[] { "status=Bogus", "status=99" })
         {
             var response = await SendAsync(_client, HttpMethod.Get, $"{DocsUrl(kb)}?{bad}", owner.Token);

@@ -3,6 +3,8 @@ import { MatButtonModule } from '@angular/material/button';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ACCEPT_ATTRIBUTE } from '../documents.models';
 
+let nextId = 0;
+
 /**
  * File picker plus drop target. The picker is a real button (focusable, Enter/Space) that opens the hidden native
  * file input; drag and drop is an addition for pointer users, never the only way. Emits the chosen files; checking
@@ -22,7 +24,7 @@ import { ACCEPT_ATTRIBUTE } from '../documents.models';
       [attr.aria-label]="'documents.dropzone.label' | transloco"
       (dragenter)="onDrag($event)"
       (dragover)="onDrag($event)"
-      (dragleave)="over.set(false)"
+      (dragleave)="onLeave($event)"
       (drop)="onDrop($event)"
     >
       <p class="drop-text">{{ 'documents.dropzone.drop' | transloco }}</p>
@@ -30,13 +32,13 @@ import { ACCEPT_ATTRIBUTE } from '../documents.models';
         mat-flat-button
         type="button"
         data-testid="choose-files"
-        aria-describedby="dropzone-limits"
+        [attr.aria-describedby]="limitsId"
         [disabled]="disabled()"
         (click)="fileInput.click()"
       >
         {{ 'documents.dropzone.choose' | transloco }}
       </button>
-      <p id="dropzone-limits" class="limits">{{ 'documents.dropzone.limits' | transloco }}</p>
+      <p [id]="limitsId" class="limits">{{ 'documents.dropzone.limits' | transloco }}</p>
       <input
         #fileInput
         type="file"
@@ -56,11 +58,20 @@ export class Dropzone {
 
   protected readonly accept = ACCEPT_ATTRIBUTE;
   protected readonly over = signal(false);
+  protected readonly limitsId = `dropzone-limits-${nextId++}`;
 
   protected onDrag(event: Event): void {
     if (this.disabled()) return;
     event.preventDefault(); // marks the zone as a valid drop target
     this.over.set(true);
+  }
+
+  /** Moving over a child element fires dragleave on the zone too: only a real exit clears the highlight. */
+  protected onLeave(event: Event): void {
+    const zone = event.currentTarget as Node | null;
+    const next = (event as DragEvent).relatedTarget;
+    if (zone && next instanceof Node && zone.contains(next)) return;
+    this.over.set(false);
   }
 
   protected onDrop(event: Event): void {

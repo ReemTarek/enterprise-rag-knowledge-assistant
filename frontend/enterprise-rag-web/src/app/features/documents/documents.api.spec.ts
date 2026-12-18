@@ -32,6 +32,20 @@ describe('DocumentsApi', () => {
     expect(total).toBe(1);
   });
 
+  it('DocumentsApi_List_SendsIncludeFailedOnlyWhenTrue_AndReturnsFailedCount', () => {
+    let failed = -1;
+    api.list(KB, 1, 25, undefined, true).subscribe((p) => (failed = p.failedCount));
+    const on = ctrl.expectOne((r) => r.url === BASE);
+    expect(on.request.params.get('includeFailed')).toBe('true');
+    on.flush(pagedDocs([], { failedCount: 3 }));
+    expect(failed).toBe(3);
+
+    api.list(KB, 1, 25).subscribe();
+    const off = ctrl.expectOne((r) => r.url === BASE);
+    expect(off.request.params.has('includeFailed')).toBe(false);
+    off.flush(pagedDocs([]));
+  });
+
   it('DocumentsApi_List_OmitsStatusWhenNotGiven', () => {
     api.list(KB, 1, 25).subscribe();
     const req = ctrl.expectOne((r) => r.url === BASE);

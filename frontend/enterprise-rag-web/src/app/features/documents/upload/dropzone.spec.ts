@@ -63,6 +63,39 @@ describe('Dropzone', () => {
     expect(zone.classList.contains('over')).toBe(false);
   });
 
+  it('Dropzone_DragLeaveToAChild_KeepsTheHighlight', async () => {
+    const { fixture, el } = create();
+    const zone = el.querySelector<HTMLElement>('[data-testid="dropzone"]')!;
+    const child = zone.querySelector<HTMLElement>('p')!;
+    zone.dispatchEvent(new Event('dragover', { cancelable: true }));
+    await fixture.whenStable();
+    expect(zone.classList.contains('over')).toBe(true);
+
+    const toChild = new Event('dragleave');
+    Object.defineProperty(toChild, 'relatedTarget', { value: child });
+    zone.dispatchEvent(toChild);
+    await fixture.whenStable();
+    expect(zone.classList.contains('over')).toBe(true); // moved onto a child: no flicker
+
+    const out = new Event('dragleave');
+    Object.defineProperty(out, 'relatedTarget', { value: document.body });
+    zone.dispatchEvent(out);
+    await fixture.whenStable();
+    expect(zone.classList.contains('over')).toBe(false);
+  });
+
+  it('Dropzone_DescribedBy_IsUniquePerInstance', () => {
+    const a = create();
+    const second = TestBed.createComponent(Dropzone);
+    second.detectChanges();
+    const idA = a.el.querySelector('button')!.getAttribute('aria-describedby');
+    const idB = (second.nativeElement as HTMLElement)
+      .querySelector('button')!
+      .getAttribute('aria-describedby');
+    expect(idA).toBeTruthy();
+    expect(idA).not.toBe(idB);
+  });
+
   it('Dropzone_Disabled_IgnoresDropAndDisablesButton', () => {
     const { el, picked } = create(true);
     const zone = el.querySelector<HTMLElement>('[data-testid="dropzone"]')!;

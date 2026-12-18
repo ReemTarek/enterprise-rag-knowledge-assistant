@@ -1,4 +1,8 @@
-<h2>{{ 'documents.heading' | transloco }}</h2>
+<h2 tabindex="-1">{{ 'documents.heading' | transloco }}</h2>
+
+<div class="visually-hidden" role="status" aria-live="polite" data-testid="upload-live">
+  {{ announcement() }}
+</div>
 
 @if (canWrite()) {
   <app-dropzone class="dropzone" (filesPicked)="onFiles($event)" />
@@ -10,15 +14,20 @@
   <section class="queue" [attr.aria-label]="'documents.queue.label' | transloco">
     <div class="queue-head">
       <h3>{{ 'documents.queue.heading' | transloco }}</h3>
-      <button mat-button type="button" data-testid="clear-finished" (click)="queue.clearFinished()">
+      <button mat-button type="button" data-testid="clear-finished" (click)="clearFinished()">
         {{ 'documents.queue.clear' | transloco }}
       </button>
     </div>
     <ul>
       @for (item of queue.items(); track item.id) {
-        <li class="queue-item" data-testid="queue-item" [attr.data-status]="item.status">
+        <li
+          class="queue-item"
+          data-testid="queue-item"
+          [attr.data-status]="item.status"
+          [attr.data-queue-id]="item.id"
+        >
           <div class="queue-line">
-            <bdi class="queue-name" [title]="item.file.name">{{ item.file.name }}</bdi>
+            <bdi class="queue-name" [title]="item.name">{{ item.name }}</bdi>
             <span class="queue-state">{{
               'documents.queue.status.' + item.status | transloco
             }}</span>
@@ -29,9 +38,9 @@
                   type="button"
                   data-testid="cancel-upload"
                   [attr.aria-label]="
-                    'documents.queue.cancelFor' | transloco: { name: item.file.name }
+                    'documents.queue.cancelFor' | transloco: { name: isolate(item.name) }
                   "
-                  (click)="queue.cancel(item.id)"
+                  (click)="cancelUpload(item.id)"
                 >
                   {{ 'common.cancel' | transloco }}
                 </button>
@@ -42,9 +51,9 @@
                   type="button"
                   data-testid="retry-upload"
                   [attr.aria-label]="
-                    'documents.queue.retryFor' | transloco: { name: item.file.name }
+                    'documents.queue.retryFor' | transloco: { name: isolate(item.name) }
                   "
-                  (click)="queue.retry(item.id)"
+                  (click)="retryUpload(item.id)"
                 >
                   {{ 'common.retry' | transloco }}
                 </button>
@@ -55,9 +64,9 @@
                   type="button"
                   data-testid="dismiss-upload"
                   [attr.aria-label]="
-                    'documents.queue.dismissFor' | transloco: { name: item.file.name }
+                    'documents.queue.dismissFor' | transloco: { name: isolate(item.name) }
                   "
-                  (click)="queue.dismiss(item.id)"
+                  (click)="dismissUpload(item.id)"
                 >
                   {{ 'documents.queue.dismiss' | transloco }}
                 </button>
@@ -69,7 +78,7 @@
               mode="determinate"
               [value]="item.progress"
               [attr.aria-label]="
-                'documents.queue.progressFor' | transloco: { name: item.file.name }
+                'documents.queue.progressFor' | transloco: { name: isolate(item.name) }
               "
             />
           }
@@ -137,8 +146,7 @@
       <div class="failed-bar" data-testid="failed-notice">
         <p>
           {{
-            (showFailed() ? 'documents.failed.shown' : 'documents.failed.hidden')
-              | transloco: { count: failedCount() }
+            failedNoticeKey() | transloco: { count: failedCount() }
           }}
         </p>
         <mat-checkbox
@@ -151,14 +159,14 @@
       </div>
     }
 
-    @if (total() === 0 && visible().length === 0) {
+    @if (total() === 0 && items().length === 0) {
       <div class="empty" data-testid="empty-state" role="status">
         <p>{{ 'documents.empty' | transloco }}</p>
         <p>
           {{ (canWrite() ? 'documents.emptyHintEditor' : 'documents.emptyHintViewer') | transloco }}
         </p>
       </div>
-    } @else if (visible().length > 0) {
+    } @else if (items().length > 0) {
       <div class="table-wrap">
         <table [attr.aria-label]="'documents.tableLabel' | transloco">
           <thead>
@@ -175,7 +183,7 @@
             </tr>
           </thead>
           <tbody>
-            @for (d of visible(); track d.id) {
+            @for (d of items(); track d.id) {
               <tr data-testid="document-row">
                 <td class="name">
                   <bdi class="title" [title]="d.title">{{ d.title }}</bdi>
@@ -208,7 +216,7 @@
                         data-testid="download"
                         [disabled]="busyId() !== null"
                         [attr.aria-label]="
-                          'documents.actions.downloadFor' | transloco: { name: d.title }
+                          'documents.actions.downloadFor' | transloco: { name: isolate(d.title) }
                         "
                         (click)="download(d)"
                       >
@@ -220,7 +228,7 @@
                       type="button"
                       data-testid="versions"
                       [attr.aria-label]="
-                        'documents.actions.versionsFor' | transloco: { name: d.title }
+                        'documents.actions.versionsFor' | transloco: { name: isolate(d.title) }
                       "
                       (click)="openVersions(d.id, d.title)"
                     >
@@ -232,7 +240,7 @@
                         type="button"
                         data-testid="replace"
                         [attr.aria-label]="
-                          'documents.actions.replaceFor' | transloco: { name: d.title }
+                          'documents.actions.replaceFor' | transloco: { name: isolate(d.title) }
                         "
                         (click)="replacePicker.click()"
                       >
@@ -245,7 +253,7 @@
                         data-testid="replace-input"
                         [accept]="accept"
                         [attr.aria-label]="
-                          'documents.actions.replaceInput' | transloco: { name: d.title }
+                          'documents.actions.replaceInput' | transloco: { name: isolate(d.title) }
                         "
                         (change)="onReplaceFile(d, replacePicker)"
                       />
@@ -255,7 +263,7 @@
                         data-testid="rename"
                         [disabled]="busyId() !== null"
                         [attr.aria-label]="
-                          'documents.actions.renameFor' | transloco: { name: d.title }
+                          'documents.actions.renameFor' | transloco: { name: isolate(d.title) }
                         "
                         (click)="rename(d)"
                       >
@@ -270,7 +278,7 @@
                       data-testid="delete"
                       [disabled]="busyId() !== null"
                       [attr.aria-label]="
-                        'documents.actions.deleteFor' | transloco: { name: d.title }
+                        'documents.actions.deleteFor' | transloco: { name: isolate(d.title) }
                       "
                       (click)="delete(d)"
                     >

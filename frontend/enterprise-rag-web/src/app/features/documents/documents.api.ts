@@ -2,8 +2,8 @@ import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, filter, map } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
-import { Paged } from '../knowledge-bases/kb.models';
 import {
+  DocumentList,
   DocumentVersionStatus,
   DocumentWithEtag,
   KbDocument,
@@ -23,9 +23,15 @@ export class DocumentsApi {
     page: number,
     pageSize: number,
     status?: DocumentVersionStatus,
-  ): Observable<Paged<KbDocument>> {
-    return this.api.get<Paged<KbDocument>>(base(kbId), {
-      params: { page, pageSize, ...(status ? { status } : {}) },
+    includeFailed = false,
+  ): Observable<DocumentList> {
+    return this.api.get<DocumentList>(base(kbId), {
+      params: {
+        page,
+        pageSize,
+        ...(status ? { status } : {}),
+        ...(includeFailed ? { includeFailed: true } : {}),
+      },
     });
   }
 

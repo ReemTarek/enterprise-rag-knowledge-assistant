@@ -48,15 +48,16 @@ public sealed class DocumentsController : ControllerBase
         return CreatedAtAction(nameof(Get), new { knowledgeBaseId, documentId = dto.Id }, dto);
     }
 
-    /// <summary>Live documents, most recently updated first; <c>status</c> filters on the document status.</summary>
-    [ProducesResponseType(typeof(PagedResult<DocumentDto>), StatusCodes.Status200OK)]
+    /// <summary>Live documents, most recently updated first; <c>status</c> filters on the document status; failed first uploads are hidden unless <c>includeFailed</c>.</summary>
+    [ProducesResponseType(typeof(DocumentListResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [HttpGet]
-    public async Task<ActionResult<PagedResult<DocumentDto>>> List(
+    public async Task<ActionResult<DocumentListResult>> List(
         Guid knowledgeBaseId, [FromServices] ListDocumentsHandler handler, CancellationToken ct,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] DocumentVersionStatus? status = null)
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] DocumentVersionStatus? status = null,
+        [FromQuery] bool includeFailed = false)
     {
         if (status is { } value && !Enum.IsDefined(value))
         {
@@ -64,7 +65,7 @@ public sealed class DocumentsController : ControllerBase
             return ValidationProblem(ModelState);
         }
 
-        return Ok(await handler.HandleAsync(new ListDocumentsQuery(knowledgeBaseId, page, pageSize, status), ct));
+        return Ok(await handler.HandleAsync(new ListDocumentsQuery(knowledgeBaseId, page, pageSize, status, includeFailed), ct));
     }
 
     [ProducesResponseType(typeof(DocumentDto), StatusCodes.Status200OK)]
