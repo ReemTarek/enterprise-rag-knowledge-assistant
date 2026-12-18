@@ -149,7 +149,7 @@ Phase 3 versions stop at `Uploaded` (text extraction and indexing arrive in Phas
 | `GET .../documents/{documentId}` | Viewer | - | 200 + `ETag` with all versions; 404 |
 | `POST .../documents/{documentId}/versions` | Editor | same multipart body (`title` is ignored) | 201 + `Location` (the document) + new `ETag` + `DocumentDto`; same errors as the upload; a failed replace leaves the current version unchanged |
 | `GET .../documents/{documentId}/versions/{versionId}/content` | Viewer | - | 200 file stream (any finished version, old ones included); 404 unknown, other document/knowledge base, unfinished or failed version, or missing object |
-| `PATCH .../documents/{documentId}` | Editor | `{ title }` + header `If-Match: "<rowVersion>"` | 200 + new `ETag`; 428 no If-Match; 400 invalid If-Match or title; 412 stale |
+| `PATCH .../documents/{documentId}` | Editor | `{ title }` + header `If-Match: "<rowVersion>"` | 200 + new `ETag`; 428 no If-Match; 400 invalid If-Match or title; 412 stale. Order: authentication, then the role (404 non-member, 403 viewer), then the `If-Match` check (428/400), then the document lookup and 412 |
 | `DELETE .../documents/{documentId}` | Editor | - | 204; soft delete (404 immediately), files are purged after the grace window; 403; 404 |
 
 **Upload mechanics.** The body is read as a stream: the `file` part goes through the inspector into storage while the

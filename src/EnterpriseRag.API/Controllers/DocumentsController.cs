@@ -3,7 +3,9 @@ using EnterpriseRag.API.Contracts;
 using EnterpriseRag.API.Http;
 using EnterpriseRag.Application.Common;
 using EnterpriseRag.Application.Documents;
+using EnterpriseRag.Application.Security;
 using EnterpriseRag.Domain.Documents;
+using EnterpriseRag.Domain.KnowledgeBases;
 using EnterpriseRag.Shared.Options;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -125,7 +127,7 @@ public sealed class DocumentsController : ControllerBase
         return new FileStreamResult(file.Content, file.ContentType);
     }
 
-    /// <summary>Requires <c>If-Match</c> with the document's current ETag: missing 428, malformed 400, stale 412.</summary>
+    /// <summary>Requires <c>If-Match</c> with the document's current ETag: missing 428, malformed 400, stale 412. The role check (404/403) comes first.</summary>
     [ProducesResponseType(typeof(DocumentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -135,9 +137,18 @@ public sealed class DocumentsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status428PreconditionRequired)]
     [HttpPatch("{documentId:guid}")]
     public async Task<ActionResult<DocumentDto>> Rename(
-        Guid knowledgeBaseId, Guid documentId, RenameDocumentRequest request, [FromServices] RenameDocumentHandler handler, CancellationToken ct)
+        Guid knowledgeBaseId, Guid documentId, RenameDocumentRequest request, [FromServices] RenameDocumentHandler handler,
+        [FromServices] IAccessPolicy policy, CancellationToken ct)
     {
-        switch (RowVersionETag.TryReadIfMatch(Request, out var rowVersion))
+        var ifMatch = RowVersionETag.TryReadIfMatch(Request, out var rowVersion);
+        if (ifMatch != RowVersionETag.IfMatchResult.Valid)
+        {
+            // Authorization before the precondition: a non-member must see the same 404 (and a viewer the 403) as for any
+            // other request, never a 428/400 that would confirm the knowledge base exists.
+            await policy.RequireKnowledgeBaseAsync(knowledgeBaseId, KnowledgeBaseRole.Editor, ct);
+        }
+
+        switch (ifMatch)
         {
             case RowVersionETag.IfMatchResult.Missing:
                 return Problem(

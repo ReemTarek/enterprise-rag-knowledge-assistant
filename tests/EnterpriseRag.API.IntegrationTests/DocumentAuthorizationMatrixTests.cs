@@ -42,6 +42,8 @@ public sealed class DocumentAuthorizationMatrixTests(ApiDatabaseFixture db) : IA
         ["Replace"] = (new(HttpMethod.Post, w => VersionsUrl(w.Kb, w.Doc), Upload()), [401, 404, 403, 201, 201]),
         ["Rename"] = (new(HttpMethod.Patch, w => DocUrl(w.Kb, w.Doc), Json("Renamed"), IfMatch: true), [401, 404, 403, 200, 200]),
         ["Delete"] = (new(HttpMethod.Delete, w => DocUrl(w.Kb, w.Doc), None()), [401, 404, 403, 204, 204]),
+        // Role check before the precondition: only a member who may rename sees the 428 for a missing If-Match.
+        ["Rename_NoIfMatch"] = (new(HttpMethod.Patch, w => DocUrl(w.Kb, w.Doc), Json("Renamed")), [401, 404, 403, 428, 428]),
 
         // IDOR: a document id of the OTHER knowledge base through this KB's route (and vice versa) is a plain 404 for
         // every member who is allowed to try; a member whose role is too low is refused on the role first.

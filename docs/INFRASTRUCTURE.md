@@ -83,7 +83,7 @@ dotnet user-secrets set "Seed:AdminPassword" "<strong password>" --project src/E
 |---|---|---|---|
 | `Storage__Provider` | no | `Local` | `Local` or `S3` (case-insensitive); anything else fails startup |
 | `Storage__MaxFileSizeBytes` | no | 26214400 (25 MiB) | enforced on the bytes actually streamed, never on Content-Length (1 to 1 GiB) |
-| `Storage__Local__RootPath` | when `Local` | none | directory outside the repo and web root; Compose uses `/var/lib/enterprise-rag/documents` (volume `documents-data`); `appsettings.Development.json` uses the git-ignored `.data/documents` at the repo root; the API and the Worker fail fast without it; the E2E stack script uses a temp directory per run |
+| `Storage__Local__RootPath` | when `Local` | none | a directory outside the web root and never served directly; Compose uses `/var/lib/enterprise-rag/documents` (volume `documents-data`); `appsettings.Development.json` uses the relative path `../../.data/documents`, which resolves against the working directory of `dotnet run` (`src/EnterpriseRag.API`) to the git-ignored `.data/documents` under the repo root (set an absolute path if you start the API from elsewhere); the API and the Worker fail fast without it; the E2E stack script uses a temp directory per run |
 | `RateLimit__UploadPermitsPerMinute` | no | 20 | document uploads and replacements per user per minute (the E2E stack raises it) |
 | `Storage__S3__BucketName`, `Storage__S3__Region` | when `S3` | none | |
 | `Storage__S3__ServiceUrl`, `Storage__S3__ForcePathStyle` | no | none, `false` | S3-compatible endpoint (e.g. a self-hosted store); absolute http(s) URL |
