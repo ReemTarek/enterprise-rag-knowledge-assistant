@@ -16,6 +16,8 @@ export class ApiError extends Error {
   readonly title: string;
   readonly correlationId?: string;
   readonly errors?: Record<string, string[]>;
+  readonly code?: string;
+  readonly existingDocumentId?: string;
   readonly problem: ProblemDetails;
   readonly isPasswordChangeRequired: boolean;
 
@@ -28,6 +30,8 @@ export class ApiError extends Error {
     this.title = problem.title;
     this.correlationId = problem.correlationId;
     this.errors = problem.errors;
+    this.code = problem.code;
+    this.existingDocumentId = problem.existingDocumentId;
     this.isPasswordChangeRequired = problem.type === PROBLEM_TYPES.passwordChangeRequired;
   }
 }
@@ -85,5 +89,7 @@ export function toApiError(response: HttpErrorResponse): ApiError {
     detail: str(body['detail']),
     correlationId: str(body['correlationId']) ?? headerCorrelationId,
     errors: validationErrors(body['errors']),
+    code: str(body['code']),
+    existingDocumentId: str(body['existingDocumentId']),
   });
 }

@@ -1,0 +1,107 @@
+<h2 mat-dialog-title>
+  {{ 'documents.versions.title' | transloco }}
+  @if (title()) {
+    <bdi class="doc-title">{{ title() }}</bdi>
+  }
+</h2>
+<mat-dialog-content>
+  @switch (state()) {
+    @case ('loading') {
+      <p role="status" aria-live="polite">{{ 'documents.versions.loading' | transloco }}</p>
+      <mat-progress-bar mode="indeterminate" [attr.aria-label]="'common.loading' | transloco" />
+    }
+    @case ('notFound') {
+      <p data-testid="versions-not-found" role="alert">
+        {{ 'documents.versions.notFound' | transloco }}
+      </p>
+    }
+    @case ('error') {
+      <div data-testid="versions-error">
+        <app-error-banner [messageKey]="errorKey()" [correlationId]="correlationId()" />
+        <button mat-stroked-button type="button" class="retry" (click)="load()">
+          {{ 'common.retry' | transloco }}
+        </button>
+      </div>
+    }
+    @case ('ready') {
+      @if (actionError()) {
+        <div class="action-error" data-testid="versions-action-error">
+          <app-error-banner [messageKey]="errorKey()" [correlationId]="correlationId()" />
+        </div>
+      }
+      <div class="table-wrap">
+        <table [attr.aria-label]="'documents.versions.tableLabel' | transloco">
+          <thead>
+            <tr>
+              <th scope="col">{{ 'documents.versions.columns.version' | transloco }}</th>
+              <th scope="col">{{ 'documents.versions.columns.file' | transloco }}</th>
+              <th scope="col">{{ 'documents.versions.columns.size' | transloco }}</th>
+              <th scope="col">{{ 'documents.versions.columns.status' | transloco }}</th>
+              <th scope="col">{{ 'documents.versions.columns.date' | transloco }}</th>
+              <th scope="col">
+                <span class="visually-hidden">{{ 'common.actions' | transloco }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (v of versions(); track v.id) {
+              <tr data-testid="version-row">
+                <td>
+                  v{{ v.versionNumber }}
+                  @if (v.id === currentVersionId()) {
+                    <span class="chip current">{{ 'documents.versions.current' | transloco }}</span>
+                  }
+                </td>
+                <td class="file">
+                  <bdi [title]="v.originalFileName">{{ v.originalFileName }}</bdi>
+                </td>
+                <td>{{ v.sizeBytes | fileSize: lang() }}</td>
+                <td>
+                  <span class="chip" [class.failed]="v.status === 'Failed'">{{
+                    'documents.status.' + v.status | transloco
+                  }}</span>
+                </td>
+                <td>{{ v.createdAt | date: 'medium' : undefined : lang() }}</td>
+                <td>
+                  @if (isDownloadable(v)) {
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      data-testid="download-version"
+                      [disabled]="downloading() !== null"
+                      [attr.aria-label]="
+                        'documents.versions.downloadVersion'
+                          | transloco: { version: v.versionNumber, name: v.originalFileName }
+                      "
+                      (click)="download(v)"
+                    >
+                      {{ 'documents.actions.download' | transloco }}
+                    </button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  @if (data.canWrite && state() === 'ready') {
+    <button mat-stroked-button type="button" data-testid="replace-version" (click)="picker.click()">
+      {{ 'documents.versions.upload' | transloco }}
+    </button>
+    <input
+      #picker
+      type="file"
+      hidden
+      [accept]="accept"
+      [attr.aria-label]="'documents.versions.uploadInput' | transloco"
+      (change)="replace(picker)"
+    />
+  }
+  <button mat-flat-button type="button" cdkFocusInitial (click)="ref.close()">
+    {{ 'common.close' | transloco }}
+  </button>
+</mat-dialog-actions>

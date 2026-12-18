@@ -38,7 +38,10 @@
     "preconditionRequired": "The request is missing the required version information.",
     "tooManyRequests": "Too many requests. Please wait a moment and try again.",
     "passwordChangeRequired": "You must change your password before continuing.",
-    "validation": "Some of the entered values are not valid."
+    "validation": "Some of the entered values are not valid.",
+    "fileRejected": "The file was rejected. Check that it is a valid, non-empty PDF, DOCX or TXT file.",
+    "payloadTooLarge": "The file is too large. The maximum size is 25 MB.",
+    "unsupportedMediaType": "This file type is not supported. Use PDF, DOCX or TXT."
   },
   "nav": {
     "main": "Main navigation",
@@ -163,6 +166,7 @@
       "tabs": {
         "label": "Knowledge base sections",
         "details": "Details",
+        "documents": "Documents",
         "members": "Members"
       },
       "noDescription": "No description.",
@@ -203,6 +207,123 @@
       "lastOwner": "A knowledge base must keep at least one owner.",
       "alreadyMember": "This user is already a member.",
       "userNotFound": "This user could not be found."
+    }
+  },
+  "documents": {
+    "heading": "Documents",
+    "viewerHint": "You have read-only access. You can download documents; editors and owners can upload and change them.",
+    "loading": "Loading documents...",
+    "empty": "There are no documents in this knowledge base yet.",
+    "emptyHintEditor": "Upload a PDF, DOCX or TXT file to get started.",
+    "emptyHintViewer": "An editor or owner can upload documents.",
+    "tableLabel": "Documents",
+    "renamed": "Document renamed.",
+    "deleted": "Document deleted.",
+    "changedElsewhere": "This document was changed elsewhere. Reload the list to see the latest version; your change was not saved.",
+    "reload": "Reload",
+    "columns": {
+      "title": "Title",
+      "type": "Type",
+      "size": "Size",
+      "status": "Status",
+      "version": "Version",
+      "updated": "Updated"
+    },
+    "status": {
+      "Pending": "Waiting to upload",
+      "Uploading": "Uploading",
+      "Uploaded": "Uploaded - awaiting processing",
+      "Processing": "Processing",
+      "Indexed": "Ready",
+      "Failed": "Upload failed",
+      "Deleting": "Being deleted",
+      "Deleted": "Deleted"
+    },
+    "actions": {
+      "download": "Download",
+      "downloadFor": "Download {{name}}",
+      "versions": "Versions",
+      "versionsFor": "Versions of {{name}}",
+      "replace": "New version",
+      "replaceFor": "Upload a new version of {{name}}",
+      "replaceInput": "Choose the new version file for {{name}}",
+      "rename": "Rename",
+      "renameFor": "Rename {{name}}",
+      "deleteFor": "Delete {{name}}"
+    },
+    "dropzone": {
+      "label": "File upload",
+      "drop": "Drop files here",
+      "choose": "Choose files",
+      "limits": "PDF, DOCX or TXT, up to 25 MB each.",
+      "input": "Files to upload"
+    },
+    "queue": {
+      "label": "Upload queue",
+      "heading": "Uploads",
+      "clear": "Clear finished",
+      "dismiss": "Dismiss",
+      "cancelFor": "Cancel upload of {{name}}",
+      "retryFor": "Retry upload of {{name}}",
+      "dismissFor": "Dismiss {{name}}",
+      "progressFor": "Upload progress of {{name}}",
+      "status": {
+        "queued": "Waiting",
+        "uploading": "Uploading",
+        "done": "Uploaded",
+        "error": "Failed",
+        "cancelled": "Cancelled"
+      }
+    },
+    "precheck": {
+      "type": "Only PDF, DOCX and TXT files can be uploaded.",
+      "tooLarge": "This file is larger than 25 MB.",
+      "empty": "This file is empty."
+    },
+    "error": {
+      "duplicate": "A document with the same content already exists in this knowledge base.",
+      "showExisting": "Show the existing document",
+      "tooLarge": "The file is larger than the allowed 25 MB.",
+      "unsupportedType": "This file type is not supported. Use PDF, DOCX or TXT.",
+      "contentMismatch": "The file content does not match its extension.",
+      "rejected": {
+        "empty": "The file is empty.",
+        "corrupt": "The file is damaged or cannot be read.",
+        "malware": "The file was blocked by the security check.",
+        "generic": "The file was rejected."
+      }
+    },
+    "failed": {
+      "hidden": "{{count}} failed upload(s) are hidden. A rejected first upload leaves an empty entry.",
+      "shown": "Showing {{count}} failed upload(s). You can delete them.",
+      "toggle": "Show failed uploads"
+    },
+    "rename": {
+      "title": "Rename document",
+      "label": "Title",
+      "required": "Enter a title.",
+      "maxLength": "The title can have at most 255 characters."
+    },
+    "delete": {
+      "title": "Delete document",
+      "message": "Delete \"{{name}}\"? It disappears for all members and its files are removed later."
+    },
+    "versions": {
+      "title": "Versions of",
+      "loading": "Loading versions...",
+      "notFound": "This document was not found.",
+      "tableLabel": "Versions",
+      "columns": {
+        "version": "Version",
+        "file": "File",
+        "size": "Size",
+        "status": "Status",
+        "date": "Uploaded"
+      },
+      "current": "Current",
+      "downloadVersion": "Download version {{version}} ({{name}})",
+      "upload": "Upload new version",
+      "uploadInput": "Choose the file for the new version"
     }
   },
   "admin": {

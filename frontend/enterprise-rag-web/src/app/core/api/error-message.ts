@@ -27,6 +27,12 @@ export function messageKeyFor(error: ApiError): string {
       return 'errors.preconditionRequired';
     case PROBLEM_TYPES.tooManyRequests:
       return 'errors.tooManyRequests';
+    case PROBLEM_TYPES.fileRejected:
+      return 'errors.fileRejected';
+    case PROBLEM_TYPES.payloadTooLarge:
+      return 'errors.payloadTooLarge';
+    case PROBLEM_TYPES.unsupportedMediaType:
+      return 'errors.unsupportedMediaType';
     case NETWORK_ERROR_TYPE:
       return 'errors.network';
     default:

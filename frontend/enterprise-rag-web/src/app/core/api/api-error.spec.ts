@@ -165,4 +165,21 @@ describe('ApiError / problem types', () => {
     const err = toApiError(new HttpErrorResponse({ status: 500, error: null }));
     expect(err.type).toBe(PROBLEM_TYPES.internalError);
   });
+
+  it('ToApiError_KeepsFileRejectionCodeAndExistingDocumentId', () => {
+    const err = toApiError(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          type: PROBLEM_TYPES.conflict,
+          title: 'Conflict',
+          status: 409,
+          code: 'duplicate',
+          existingDocumentId: '3f0c6a52-0000-4000-8000-000000000009',
+        },
+      }),
+    );
+    expect(err.code).toBe('duplicate');
+    expect(err.existingDocumentId).toBe('3f0c6a52-0000-4000-8000-000000000009');
+  });
 });

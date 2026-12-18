@@ -239,7 +239,7 @@ describe('KbDetail', () => {
   });
 
   async function openMembersTab() {
-    el().querySelectorAll<HTMLElement>('[role="tab"]')[1].click();
+    el().querySelectorAll<HTMLElement>('[role="tab"]')[2].click();
     await stable();
     ctrl
       .expectOne(`${URL_}/members`)
@@ -304,7 +304,7 @@ describe('KbDetail', () => {
       makeMember({ userId: 'u-owner', displayName: 'Ada', role: 'Owner' }),
       makeMember({ userId: 'u-2', displayName: 'Grace', role: 'Editor' }),
     ];
-    el().querySelectorAll<HTMLElement>('[role="tab"]')[1].click();
+    el().querySelectorAll<HTMLElement>('[role="tab"]')[2].click();
     await stable();
     ctrl.expectOne(`${URL_}/members`).flush(members);
     await stable();
@@ -350,5 +350,25 @@ describe('KbDetail', () => {
     await load('Owner');
     expect(isolatedTexts(q('kb-name')!)).toContain('HR handbook');
     expect(isolatedTexts(q('kb-description')!)).toContain('Policies and onboarding');
+  });
+
+  it.each([
+    ['Viewer', false],
+    ['Editor', true],
+    ['Owner', true],
+  ] as const)('KbDetail_DocumentsTab_RoleAware_%s', async (role, canUpload) => {
+    await load(role);
+    const tabs = Array.from(el().querySelectorAll<HTMLElement>('[role="tab"]')).map((t) =>
+      t.textContent?.trim(),
+    );
+    expect(tabs).toEqual(['Details', 'Documents', 'Members']);
+    el().querySelectorAll<HTMLElement>('[role="tab"]')[1].click();
+    await stable();
+    ctrl
+      .expectOne((r) => r.url === `${URL_}/documents`)
+      .flush({ items: [], page: 1, pageSize: 25, totalCount: 0 });
+    await stable();
+    expect(q('empty-state')).not.toBeNull();
+    expect(q('dropzone') !== null).toBe(canUpload);
   });
 });

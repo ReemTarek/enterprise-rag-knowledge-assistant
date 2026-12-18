@@ -21,7 +21,8 @@ app/
   layout/shell/  toolbar, navigation, language switcher, outlet for signed-in pages
   features/
     auth/        login, change-password
-    knowledge-bases/  list, create dialog, detail (+ members tab, role changes, user picker)
+    knowledge-bases/  list, create dialog, detail (+ documents tab, members tab, role changes, user picker)
+    documents/   DocumentsApi, UploadQueue (per tab), documents tab, dropzone, versions dialog, rename dialog, FileSaver
     admin/       users table, create-user dialog, one-time temporary-password dialog
     settings/    language and account page
   shared/        confirm dialog, error banner, language switcher, user picker, forbidden, not-found, validators (notBlank)
@@ -392,6 +393,46 @@ uses the same shape (a reverse proxy serving the static client and `/api` on one
 works on `http://localhost` in browsers (localhost is treated as a secure context); curl does not resend it over http,
 so pass it by hand (`-H "Cookie: refresh_token=..."`).
 
+## Documents tab (Phase 3 Task 6)
+Lives in the knowledge-base detail (tabs: Details, Documents, Members; the tab content is created lazily, role comes
+from the loaded KB as an input and is presentation only).
+
+- **List**: title and file name (both in `<bdi>`, truncated with a tooltip, rendered as text so HTML or bidi-override
+  names cannot do anything), type chip (from the extension), size (`Intl` unit formatting, locale aware), status chip
+  ("Uploaded - awaiting processing" until Phase 4), version, updated date, paginator (10/25/50). Empty, loading and
+  error (banner + retry) states; a 404 on an action reloads the list and shows the generic not-found message.
+- **Roles**: Viewer sees only download and versions plus a read-only hint. Editor and Owner also get the dropzone, replace
+  (new version), rename and delete. Mutating controls are not rendered for a Viewer (absent from the DOM), and a 403 on
+  any action sets `denied`, which removes them for editors whose role was lowered. The server is the only authority.
+- **Failed first uploads**: a rejected first upload leaves an empty `Failed` document row on the server. Decision: the
+  default list hides documents whose only version is `Failed` and shows a notice with the count and a "Show failed uploads"
+  toggle (the rows can then be deleted; they offer no download or versions). The filter is client-side on the loaded
+  page, so the paginator total still counts them. A server-side exclusion or auto-cleanup would be a backend change.
+- **Upload queue** (`UploadQueue`, provided per tab, so leaving the tab cancels what is running): picker button (real
+  `<button>`, `aria-describedby` on the limits text) and drag and drop; several files queue up and go one at a time
+  (concurrency 1). Each item shows a determinate `progressbar` (name in the label), Cancel (unsubscribing aborts the
+  XHR), Retry (only for errors where a retry can help: network, 429, 5xx) and Dismiss. The extension (pdf/docx/txt),
+  empty and 25 MB checks are a client-side convenience; the server re-validates everything. Before each upload
+  `AuthService.ensureFreshToken(2 min)` refreshes a nearly expired token (single-flight), so the interceptor never has
+  to answer a 401 by re-sending a multipart body (no duplicate upload). The multipart body puts `title` before `file`
+  (the server streams the file part).
+- **Per-file errors** come from the problem type (and `code`), never from server text: `file-rejected` (`empty`,
+  `corrupt`, `malware`, else generic), `payload-too-large`, `unsupported-media-type` (`unsupported_type`,
+  `content_mismatch`), duplicate 409 with a "Show the existing document" button that opens its version dialog (there is no
+  document detail route). The three problem types also have `errors.*` messages for any other caller.
+- **Versions dialog**: list (newest first, "Current" marker, status, size, date), download of any finished version, and
+  for editors a picker that closes the dialog with the chosen file, which the tab queues as a replace.
+- **Download**: `HttpClient` blob request with the bearer header (no token in any URL), then `FileSaver` (object URL on
+  a temporary `a[download]`, revoked right after the click). The whole file is held in memory (at most 25 MB).
+- **Rename**: dialog, then `PATCH` with `If-Match: "<rowVersion>"` of the list entry. 412 (changed elsewhere) and 428 show
+  the same reload banner as the KB edit; nothing is overwritten.
+- **Delete**: confirm dialog (Cancel focused), then `DELETE`; the files are purged by the Worker after the grace window.
+- Not shown: the uploader. `DocumentDto` has no creator (it would need a backend field and a user join); the audit log has it.
+- Stable hooks for E2E: `data-testid` `dropzone`, `choose-files`, `document-row`, `status-chip`, `download`, `versions`, `replace`
+  (+ `replace-input`), `rename`, `delete`, `queue-item`, `cancel-upload`, `retry-upload`, `open-existing`, `show-failed`,
+  `failed-notice`, `changed-banner`, `reload`, `empty-state`; buttons carry names with the document title in their
+  `aria-label`.
+
 ## Known limitations
 - The CSP header is sent by the nginx `web` container of the Compose `deploy` stack (verified by the deployed smoke test), not by the Angular dev server; on the production build it is checked by the `@prod` E2E spec.
 - The Material Symbols font file is the full ligature set (325 kB), not a subset of the icons used (see "Fonts and icons").
@@ -409,6 +450,8 @@ so pass it by hand (`-H "Cookie: refresh_token=..."`).
   approximated (axe scans and accessible-name locators). The manual checklist below stays for visual review.
 - D6 (deferred): pressing browser Back while the one-time temporary-password dialog is open changes the route behind
   it; the dialog stays open on purpose (`closeOnNavigation: false`), so the password cannot be lost unseen. Harmless.
+- Documents: the list cannot show the uploader (not in the DTO); failed-first-upload hiding is per loaded page; downloads are
+  buffered in memory; cancelling an upload mid-flight may leave a server-side Failed entry (hidden by default).
 - The deferred per-task review items are listed in `docs/PROJECT_PROGRESS.md`.
 
 ## User manual checklist (visual verification)

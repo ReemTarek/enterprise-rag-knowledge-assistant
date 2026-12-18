@@ -6,6 +6,10 @@ export interface ProblemDetails {
   detail?: string;
   correlationId?: string;
   errors?: Record<string, string[]>;
+  /** Machine code of a file rejection (`empty`, `too_large`, `unsupported_type`, ...) or a duplicate. */
+  code?: string;
+  /** On a duplicate upload (409): the document that already holds this content. */
+  existingDocumentId?: string;
 }
 
 /** Prefix of every server problem type (src/EnterpriseRag.API/Http/ProblemTypes.cs `Base`). */
