@@ -87,6 +87,19 @@ export class AuthService {
   }
 
   /**
+   * Completes at once while the access token stays valid for at least `minValidityMs`; otherwise runs the single-flight
+   * refresh first. Long uploads call this before they start so the interceptor never has to answer a 401 by re-sending
+   * a request body (a duplicate upload). Errors when the refresh fails.
+   */
+  ensureFreshToken(minValidityMs: number): Observable<void> {
+    return defer(() => {
+      const expiresAt = this.store.expiresAtUtc();
+      const valid = expiresAt !== null && Date.parse(expiresAt) - Date.now() >= minValidityMs;
+      return valid ? of(undefined) : this.refresh().pipe(map(() => undefined));
+    });
+  }
+
+  /**
    * App start: trade the HttpOnly refresh cookie for an access token, then load the user. Emits true on success and
    * false on any failure (no cookie, 401, network, timeout); never errors. Uses its own request (not the shared
    * refresh) so that the timeout cancels it.

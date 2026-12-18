@@ -20,3 +20,6 @@ Thumbs.db
 
 # Local database backups
 *.bak
+
+# Local development document storage (Storage:Local:RootPath in appsettings.Development.json)
+.data/

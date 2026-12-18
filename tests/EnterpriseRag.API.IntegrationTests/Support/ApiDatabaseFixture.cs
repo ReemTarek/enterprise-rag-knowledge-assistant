@@ -120,7 +120,11 @@ public sealed class ApiDatabaseFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(Name)]
+/// <summary>
+/// Not parallel with the other test classes of this assembly: the streaming test measures process-wide allocation
+/// (<c>GC.GetTotalAllocatedBytes</c>), which any concurrently running test would pollute.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class ApiDatabaseCollection : ICollectionFixture<ApiDatabaseFixture>
 {
     public const string Name = "ApiDatabase";

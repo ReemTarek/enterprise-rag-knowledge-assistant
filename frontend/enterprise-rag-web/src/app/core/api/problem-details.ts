@@ -6,6 +6,10 @@ export interface ProblemDetails {
   detail?: string;
   correlationId?: string;
   errors?: Record<string, string[]>;
+  /** Machine code of a file rejection (`empty`, `too_large`, `unsupported_type`, ...) or a duplicate. */
+  code?: string;
+  /** On a duplicate upload (409): the document that already holds this content. */
+  existingDocumentId?: string;
 }
 
 /** Prefix of every server problem type (src/EnterpriseRag.API/Http/ProblemTypes.cs `Base`). */
@@ -28,6 +32,9 @@ export const PROBLEM_TYPES = {
   preconditionRequired: 'https://enterprise-rag.local/problems/precondition-required',
   tooManyRequests: 'https://enterprise-rag.local/problems/too-many-requests',
   internalError: 'https://enterprise-rag.local/problems/internal-error',
+  fileRejected: 'https://enterprise-rag.local/problems/file-rejected',
+  payloadTooLarge: 'https://enterprise-rag.local/problems/payload-too-large',
+  unsupportedMediaType: 'https://enterprise-rag.local/problems/unsupported-media-type',
 } as const;
 
 /** Client-side type for a request that never got an HTTP response (offline, DNS, CORS, aborted by the network). */
@@ -48,6 +55,12 @@ export function problemTypeForStatus(status: number): string {
       return PROBLEM_TYPES.conflict;
     case 412:
       return PROBLEM_TYPES.preconditionFailed;
+    case 413:
+      return PROBLEM_TYPES.payloadTooLarge;
+    case 415:
+      return PROBLEM_TYPES.unsupportedMediaType;
+    case 422:
+      return PROBLEM_TYPES.fileRejected;
     case 428:
       return PROBLEM_TYPES.preconditionRequired;
     case 429:

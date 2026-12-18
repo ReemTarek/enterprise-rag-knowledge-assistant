@@ -1,15 +1,19 @@
 # Project Progress
 
 ## Current phase
-**Phase 3 (documents) in progress on branch `phase-3-documents`; Task 1 done** (self-hosted fonts, CSP-friendly
+**Phase 3 (documents) complete on branch `phase-3-documents`, pending the merge decision (not merged to `main`); containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
 build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
 Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
 (`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new
 `e2e/csp.spec.ts` (strict CSP, no external requests, glyph checks) against the production build in the `chromium-prod`
-project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Phase 2b below is complete and still
-pending merge approval.
+project. Details: ADR 0005 "Implemented", docs/FRONTEND.md "Fonts and icons". Task 2: domain `Document` and
+`DocumentVersion` with lifecycle (reviewed clean). Task 3: application ports, options, validation and handlers (upload,
+replace version, rename, list, get, download, delete, purge), file-name sanitiser, and the minimal EF mapping plus
+migration `AddDocuments` (reviewed). Task 4: local and S3 storage adapters (AWS SDK, tested against an in-process S3 stub, no cloud resource), the streaming `FileInspector` (magic bytes, DOCX zip limits, UTF-8 text, size cap), `DocumentPurgeService` in the Worker, `AddPersistence`/`AddDocumentStorage` registration split, Storage settings in Compose. Task 5: document API (`DocumentsController`: streaming multipart upload and replace, list, details, version download, rename with ETag/If-Match, delete), the full authorization matrix tests, upload safety tests (spoofed, oversize, zero-byte, traversal and RTL names, duplicates, concurrent and aborted uploads, memory bound), RFC 5987 download headers, per-user upload rate limit, `AddDocumentStorage` and `Storage__*` in the API, the API test host, `appsettings.Development.json` and the E2E stack script. Task 6: Angular documents tab (list with status chips, sequential upload queue with progress/cancel/retry and per-file errors from the problem types, drag and drop and picker, versions dialog with authenticated downloads, rename with If-Match/412 handling, delete with confirmation, role-aware controls, hidden-by-default failed first uploads, ar/en/de messages incl. the three new problem types, `ensureFreshToken`), plus the Task 5 minors (rename authorizes before the If-Match precondition, test class order, INFRASTRUCTURE RootPath wording). Task 7: documents E2E (`e2e/documents.spec.ts`, 27 tests, and `e2e/documents-csp.spec.ts` on the production build under the strict CSP; 89 E2E tests in total, all passing), shared `support/files.ts`, `support/documents.ts`, `support/csp.ts`, axe scans with colour contrast in en and ar, docs (FRONTEND.md "Documents E2E", README test table). The E2E found and fixed two product defects: upload progress never advanced (Angular's default `fetch` backend cannot report upload progress; the app now uses the XHR backend, `provideAppHttpClient`) and a cancelled upload could leave a stale "Uploading" row (the tab now re-reads the list while a document is `Pending`/`Uploading`). Safari's immediate object-URL revoke is documented, not verified (Chromium only).
+A dependency advisory fix (Microsoft.Extensions.Identity.Core, Microsoft.Bcl.Cryptography) is also on this branch.
+Phase 2b below is complete and merged to `main`.
 
-**Containerization (branch `feature/containerization`, plan `docs/superpowers/plans/2026-12-16-containerization-and-readme.md`).**
+**Containerization (merged to `main`; was branch `feature/containerization`, plan `docs/superpowers/plans/2026-12-16-containerization-and-readme.md`).**
 Task 1 done (non-root Dockerfiles for api/worker/web/migrate, nginx same-origin proxy with strict CSP, opt-in trusted
 forwarded headers). Task 2 done (2026-12-16): Compose profile `deploy` (db -> migrate -> api + worker -> web; only web
 published on 127.0.0.1:8080; read-only, cap-dropped, no-new-privileges containers; internal backend network; volumes
@@ -320,12 +324,45 @@ Deferred Phase 2a findings (from per-task reviews; items fixed in the final wave
 - T6 (knowledge bases): the member list exposes all members' emails to Viewers (product decision to confirm); the API test suite
   takes about 3.3 minutes.
 
+Phase 3 (documents; deferred from the Task 3 review, follow-ups for access-before-validation, version cap, missing-object
+download and Processing->Deleting are done):
+- Phase 4 must widen the duplicate-hash unique index filter beyond `Uploaded` status (new migration plus a test); no
+  migration was added in Phase 3.
+- A failed first upload leaves an empty `Failed` document row (no current version).
+- The purge ignores documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; add
+  an orphan sweep later.
+- Delete and Replace have no `If-Match` by design.
+- Task 4 review fixes: the Compose worker now gets Database/Storage settings and `deploy-local.mjs up` fails (and `smoke`/CI
+  with it) if the worker is not running or restarts within a short settle window; DOCX sniff errors (encrypted entry, unknown
+  method, truncated deflate, IO/EOF) map to `corrupt`; the zip ratio rule now applies only to entries of at least 1 MiB (a
+  tiny repetitive XML part is no longer a false positive) while `CompressedLength == 0` with content stays `corrupt`;
+  zip64 markers, a central directory over 1 MiB and an EOCD count that disagrees with the real directory are `corrupt`.
+- Phase 4 must cap the REAL inflated bytes while extracting (declared zip sizes are attacker-controlled and only a pre-filter),
+  parse in a sandbox, and add an orphan sweep for leftover `rag-*.tmp` spool files in the temp directory (a crashed process
+  can leave them; DeleteOnClose only covers a clean exit).
+- Task 5/6: rejected first uploads leave an empty `Failed` document entry; the list endpoint excludes them unless `includeFailed=true` and returns `failedCount` for the notice (review follow-up), the UI has a toggle and can delete them; auto-cleanup server side is still open. The documents list has no uploader column (DocumentDto lacks it). Request timeouts for slow uploads rely on Kestrel defaults (minimum data rate 240 B/s). The multipart body is not described as a form schema in the OpenAPI document. Authentication now runs before the rate limiter (needed for the per-user upload limit).
+- Task 6 review follow-ups (done): server-side `includeFailed` exclusion plus `failedCount`; page step-back after deleting the last row; quiet reload failures keep the list; polite live region and focus restore for the upload queue; `File` released after an item settles; browser-navigation guard for files dropped outside the dropzone, no dragleave flicker, unique `aria-describedby`; `isolate()` for names in labels and bidi stripping in the download name; Blob error bodies parsed as problem details; plural keys for the failed-uploads notice in en/de/ar.
+- Test infrastructure (found while looking at the flaky backend CI test step): allocation-bound tests used process-wide `GC.GetTotalAllocatedBytes` while other test classes ran in parallel (now serial collections with `DisableParallelization`); `dotnet test` starts the Infrastructure and API test projects at the same time, i.e. two SQL Server containers at once; `FakeS3Server` could lose its probed free port (now retried).
+- Task 4: the S3 adapter has only run against an in-process stub (optional `Category=S3` smoke test needs a real endpoint);
+  local temp files left by a crash are not swept; PDFs are accepted on magic bytes alone and there is no antivirus
+  (docs/SECURITY.md "Document files"); the Worker has no health endpoint;
+  the API registers `AddDocumentStorage` since Task 5.
+
+Carried into Phase 4 (from the Phase 3 ledger):
+- Widen the duplicate-hash unique index filter beyond `Uploaded` status (new migration plus a test); a deleted document does not block re-uploading the same bytes (E2E-verified for `Uploaded`).
+- Stuck `Uploading`/`Pending` versions (abandoned uploads, a crash) have no janitor: the purge handler should fail them and then purge; `CurrentVersionId` can dangle if the current version later fails.
+- Cap the REAL inflated bytes while extracting DOCX (declared zip sizes are attacker-controlled), parse in a sandbox, sweep leftover `rag-*.tmp` spool files; PDFs are accepted on magic bytes only and there is no antivirus.
+- Orphan sweep: documents of soft-deleted knowledge bases and `Failed` versions whose compensating delete failed; server-side auto-cleanup of the empty `Failed` entry a rejected first upload leaves.
+- Domain mutators ignore soft deletion (Application guards it); `CreatedBy` is redundant with the interceptor; the document list has no uploader column (not in the DTO).
+- Delete and Replace have no `If-Match` by design; request timeouts for slow uploads rely on Kestrel defaults; the multipart body is not in the OpenAPI schema.
+- Task 1 minors: Playwright starts the dev server and the production build in parallel; `check-build-csp` regex matches `data-src`; Roboto 700 is synthesised.
+- Not verified: the object-URL revoke in Safari/Firefox (E2E is Chromium only); S3 only against the in-process stub; native-speaker review of Arabic/German.
+
 ## Failing tests/outstanding validation
 - None failing; no skipped or fixme E2E tests. Not yet validated: embedding model
   choice (Phase 4); native-speaker review of Arabic/German.
 
 ## Next task
-0. Containerization: review and merge decision for `feature/containerization` (README is the entry point).
+0. Containerization: merged to `main` (done; README is the entry point).
 1. Phase 2b: merged to `main` (done).
-2. Phase 3: Task 1 (self-hosted fonts / CSP-friendly build) done; next the documents tasks - upload, S3/local
-   storage, versions, lifecycle + UI (include leave-KB and admin assign-owner).
+2. Phase 3: Tasks 1-7 done, pending the merge decision (leave-KB and admin assign-owner still to plan). Next: Phase 4.

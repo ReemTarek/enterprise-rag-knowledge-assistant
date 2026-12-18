@@ -38,7 +38,10 @@
     "preconditionRequired": "Der Anfrage fehlt die erforderliche Versionsangabe.",
     "tooManyRequests": "Zu viele Anfragen. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
     "passwordChangeRequired": "Sie müssen Ihr Passwort ändern, bevor Sie fortfahren.",
-    "validation": "Einige der eingegebenen Werte sind ungültig."
+    "validation": "Einige der eingegebenen Werte sind ungültig.",
+    "fileRejected": "Die Datei wurde abgelehnt. Prüfen Sie, ob es eine gültige, nicht leere PDF-, DOCX- oder TXT-Datei ist.",
+    "payloadTooLarge": "Die Datei ist zu groß. Die maximale Größe beträgt 25 MB.",
+    "unsupportedMediaType": "Dieser Dateityp wird nicht unterstützt. Verwenden Sie PDF, DOCX oder TXT."
   },
   "nav": {
     "main": "Hauptnavigation",
@@ -163,6 +166,7 @@
       "tabs": {
         "label": "Bereiche der Wissensdatenbank",
         "details": "Details",
+        "documents": "Dokumente",
         "members": "Mitglieder"
       },
       "noDescription": "Keine Beschreibung.",
@@ -203,6 +207,144 @@
       "lastOwner": "Eine Wissensdatenbank muss mindestens einen Besitzer behalten.",
       "alreadyMember": "Dieser Benutzer ist bereits Mitglied.",
       "userNotFound": "Dieser Benutzer wurde nicht gefunden."
+    }
+  },
+  "documents": {
+    "heading": "Dokumente",
+    "viewerHint": "Sie haben nur Lesezugriff. Sie können Dokumente herunterladen; Bearbeiter und Eigentümer können sie hochladen und ändern.",
+    "loading": "Dokumente werden geladen ...",
+    "empty": "In dieser Wissensdatenbank gibt es noch keine Dokumente.",
+    "emptyHintEditor": "Laden Sie eine PDF-, DOCX- oder TXT-Datei hoch, um zu beginnen.",
+    "emptyHintViewer": "Ein Bearbeiter oder Eigentümer kann Dokumente hochladen.",
+    "tableLabel": "Dokumente",
+    "renamed": "Dokument umbenannt.",
+    "deleted": "Dokument gelöscht.",
+    "changedElsewhere": "Dieses Dokument wurde an anderer Stelle geändert. Laden Sie die Liste neu, um die aktuelle Version zu sehen; Ihre Änderung wurde nicht gespeichert.",
+    "reload": "Neu laden",
+    "columns": {
+      "title": "Titel",
+      "type": "Typ",
+      "size": "Größe",
+      "status": "Status",
+      "version": "Version",
+      "updated": "Aktualisiert"
+    },
+    "status": {
+      "Pending": "Wartet auf den Upload",
+      "Uploading": "Wird hochgeladen",
+      "Uploaded": "Hochgeladen - wartet auf Verarbeitung",
+      "Processing": "Wird verarbeitet",
+      "Indexed": "Bereit",
+      "Failed": "Upload fehlgeschlagen",
+      "Deleting": "Wird gelöscht",
+      "Deleted": "Gelöscht"
+    },
+    "actions": {
+      "download": "Herunterladen",
+      "downloadFor": "{{name}} herunterladen",
+      "versions": "Versionen",
+      "versionsFor": "Versionen von {{name}}",
+      "replace": "Neue Version",
+      "replaceFor": "Neue Version von {{name}} hochladen",
+      "replaceInput": "Datei für die neue Version von {{name}} wählen",
+      "rename": "Umbenennen",
+      "renameFor": "{{name}} umbenennen",
+      "deleteFor": "{{name}} löschen"
+    },
+    "dropzone": {
+      "label": "Datei-Upload",
+      "drop": "Dateien hier ablegen",
+      "choose": "Dateien auswählen",
+      "limits": "PDF, DOCX oder TXT, jeweils bis zu 25 MB.",
+      "input": "Dateien zum Hochladen"
+    },
+    "queue": {
+      "label": "Upload-Warteschlange",
+      "heading": "Uploads",
+      "clear": "Abgeschlossene entfernen",
+      "dismiss": "Ausblenden",
+      "cancelFor": "Upload von {{name}} abbrechen",
+      "retryFor": "Upload von {{name}} wiederholen",
+      "dismissFor": "{{name}} ausblenden",
+      "progressFor": "Upload-Fortschritt von {{name}}",
+      "status": {
+        "queued": "Wartet",
+        "uploading": "Wird hochgeladen",
+        "done": "Hochgeladen",
+        "error": "Fehlgeschlagen",
+        "cancelled": "Abgebrochen"
+      },
+      "announce": {
+        "uploading": "{{name}} wird hochgeladen",
+        "queued": "{{name}} wird hochgeladen",
+        "done": "{{name}} hochgeladen",
+        "error": "Upload von {{name}} fehlgeschlagen",
+        "cancelled": "Upload von {{name}} abgebrochen"
+      }
+    },
+    "precheck": {
+      "type": "Es können nur PDF-, DOCX- und TXT-Dateien hochgeladen werden.",
+      "tooLarge": "Diese Datei ist größer als 25 MB.",
+      "empty": "Diese Datei ist leer."
+    },
+    "error": {
+      "duplicate": "Ein Dokument mit demselben Inhalt existiert bereits in dieser Wissensdatenbank.",
+      "showExisting": "Vorhandenes Dokument anzeigen",
+      "tooLarge": "Die Datei ist größer als die erlaubten 25 MB.",
+      "unsupportedType": "Dieser Dateityp wird nicht unterstützt. Verwenden Sie PDF, DOCX oder TXT.",
+      "contentMismatch": "Der Dateiinhalt passt nicht zur Dateiendung.",
+      "rejected": {
+        "empty": "Die Datei ist leer.",
+        "corrupt": "Die Datei ist beschädigt oder kann nicht gelesen werden.",
+        "malware": "Die Datei wurde von der Sicherheitsprüfung blockiert.",
+        "generic": "Die Datei wurde abgelehnt."
+      }
+    },
+    "failed": {
+      "hidden": {
+        "zero": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "one": "{{count}} fehlgeschlagener Upload ist ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "two": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "few": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "many": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag.",
+        "other": "{{count}} fehlgeschlagene Uploads sind ausgeblendet. Ein abgelehnter erster Upload hinterlässt einen leeren Eintrag."
+      },
+      "shown": {
+        "zero": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "one": "{{count}} fehlgeschlagener Upload wird angezeigt. Sie können ihn löschen.",
+        "two": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "few": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "many": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen.",
+        "other": "{{count}} fehlgeschlagene Uploads werden angezeigt. Sie können sie löschen."
+      },
+      "toggle": "Fehlgeschlagene Uploads anzeigen"
+    },
+    "rename": {
+      "title": "Dokument umbenennen",
+      "label": "Titel",
+      "required": "Geben Sie einen Titel ein.",
+      "maxLength": "Der Titel darf höchstens 255 Zeichen lang sein."
+    },
+    "delete": {
+      "title": "Dokument löschen",
+      "message": "„{{name}}“ löschen? Es verschwindet für alle Mitglieder, die Dateien werden später entfernt."
+    },
+    "versions": {
+      "title": "Versionen von",
+      "loading": "Versionen werden geladen ...",
+      "notFound": "Dieses Dokument wurde nicht gefunden.",
+      "tableLabel": "Versionen",
+      "columns": {
+        "version": "Version",
+        "file": "Datei",
+        "size": "Größe",
+        "status": "Status",
+        "date": "Hochgeladen"
+      },
+      "current": "Aktuell",
+      "downloadVersion": "Version {{version}} ({{name}}) herunterladen",
+      "upload": "Neue Version hochladen",
+      "uploadInput": "Datei für die neue Version wählen"
     }
   },
   "admin": {

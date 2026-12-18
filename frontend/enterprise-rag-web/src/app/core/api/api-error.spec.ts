@@ -1,5 +1,5 @@
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
-import { ApiError, toApiError } from './api-error';
+import { ApiError, parseBlobError, toApiError } from './api-error';
 import { messageKeyFor } from './error-message';
 import { NETWORK_ERROR_TYPE, PROBLEM_TYPES, problemTypeForStatus } from './problem-details';
 
@@ -21,6 +21,9 @@ describe('ApiError / problem types', () => {
       'https://enterprise-rag.local/problems/precondition-required',
       'https://enterprise-rag.local/problems/too-many-requests',
       'https://enterprise-rag.local/problems/internal-error',
+      'https://enterprise-rag.local/problems/file-rejected',
+      'https://enterprise-rag.local/problems/payload-too-large',
+      'https://enterprise-rag.local/problems/unsupported-media-type',
     ];
     expect(Object.values(PROBLEM_TYPES).sort()).toEqual([...serverUris].sort());
     expect(PROBLEM_TYPES.passwordChangeRequired).toBe(
@@ -32,6 +35,9 @@ describe('ApiError / problem types', () => {
     expect(problemTypeForStatus(401)).toBe(PROBLEM_TYPES.unauthorized);
     expect(problemTypeForStatus(404)).toBe(PROBLEM_TYPES.notFound);
     expect(problemTypeForStatus(500)).toBe(PROBLEM_TYPES.internalError);
+    expect(problemTypeForStatus(413)).toBe(PROBLEM_TYPES.payloadTooLarge);
+    expect(problemTypeForStatus(415)).toBe(PROBLEM_TYPES.unsupportedMediaType);
+    expect(problemTypeForStatus(422)).toBe(PROBLEM_TYPES.fileRejected);
     expect(problemTypeForStatus(499)).toBe('https://enterprise-rag.local/problems/http-499');
   });
 
@@ -61,6 +67,30 @@ describe('ApiError / problem types', () => {
     expect(err.errors).toEqual({ name: ['Name is required.'] });
     expect(err.problem.detail).toBe('See errors.');
     expect(err.isPasswordChangeRequired).toBe(false);
+  });
+
+  it('ToApiError_BlobBody_IsParsedAsProblemDetails', async () => {
+    const body = {
+      type: PROBLEM_TYPES.notFound,
+      title: 'Not found',
+      status: 404,
+      correlationId: 'blob-cid',
+      code: 'gone',
+    };
+    const blobError = new HttpErrorResponse({
+      status: 404,
+      headers: new HttpHeaders({ 'X-Correlation-Id': 'header-cid' }),
+      error: new Blob([JSON.stringify(body)], { type: 'application/problem+json' }),
+    });
+    const err = toApiError(await parseBlobError(blobError));
+    expect(err.type).toBe(PROBLEM_TYPES.notFound);
+    expect(err.correlationId).toBe('blob-cid');
+    expect(err.code).toBe('gone');
+
+    const junk = await parseBlobError(
+      new HttpErrorResponse({ status: 500, error: new Blob(['<html>oops</html>']) }),
+    );
+    expect(toApiError(junk).type).toBe(PROBLEM_TYPES.internalError);
   });
 
   it('ToApiError_EmptyOrNonJsonBody_FallsBackToStatusAndHeader', () => {
@@ -158,5 +188,22 @@ describe('ApiError / problem types', () => {
   it('ApiError_500WithoutProblem_StaysServerFault', () => {
     const err = toApiError(new HttpErrorResponse({ status: 500, error: null }));
     expect(err.type).toBe(PROBLEM_TYPES.internalError);
+  });
+
+  it('ToApiError_KeepsFileRejectionCodeAndExistingDocumentId', () => {
+    const err = toApiError(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          type: PROBLEM_TYPES.conflict,
+          title: 'Conflict',
+          status: 409,
+          code: 'duplicate',
+          existingDocumentId: '3f0c6a52-0000-4000-8000-000000000009',
+        },
+      }),
+    );
+    expect(err.code).toBe('duplicate');
+    expect(err.existingDocumentId).toBe('3f0c6a52-0000-4000-8000-000000000009');
   });
 });

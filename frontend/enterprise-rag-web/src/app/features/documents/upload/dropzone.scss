@@ -1,0 +1,25 @@
+:host {
+  display: block;
+}
+.zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-block: 16px;
+  padding-inline: 16px;
+  border: 2px dashed var(--mat-sys-outline);
+  border-radius: 12px;
+  text-align: center;
+}
+.zone.over {
+  border-color: var(--mat-sys-primary);
+  background: var(--mat-sys-primary-container);
+  color: var(--mat-sys-on-primary-container);
+}
+.zone p {
+  margin: 0;
+}
+.limits {
+  font: var(--mat-sys-body-small);
+}

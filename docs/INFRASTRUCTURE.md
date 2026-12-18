@@ -77,6 +77,41 @@ dotnet user-secrets set "Seed:AdminEmail" "admin@example.test" --project src/Ent
 dotnet user-secrets set "Seed:AdminPassword" "<strong password>" --project src/EnterpriseRag.API
 ```
 
+### Document storage (Phase 3)
+
+| Key / env var | Required | Default | Notes |
+|---|---|---|---|
+| `Storage__Provider` | no | `Local` | `Local` or `S3` (case-insensitive); anything else fails startup |
+| `Storage__MaxFileSizeBytes` | no | 26214400 (25 MiB) | enforced on the bytes actually streamed, never on Content-Length (1 to 1 GiB) |
+| `Storage__Local__RootPath` | when `Local` | none | a directory outside the web root and never served directly; Compose uses `/var/lib/enterprise-rag/documents` (volume `documents-data`); `appsettings.Development.json` uses the relative path `../../.data/documents`, which resolves against the working directory of `dotnet run` (`src/EnterpriseRag.API`) to the git-ignored `.data/documents` under the repo root (set an absolute path if you start the API from elsewhere); the API and the Worker fail fast without it; the E2E stack script uses a temp directory per run |
+| `RateLimit__UploadPermitsPerMinute` | no | 20 | document uploads and replacements per user per minute (the E2E stack raises it) |
+| `Storage__S3__BucketName`, `Storage__S3__Region` | when `S3` | none | |
+| `Storage__S3__ServiceUrl`, `Storage__S3__ForcePathStyle` | no | none, `false` | S3-compatible endpoint (e.g. a self-hosted store); absolute http(s) URL |
+| `Storage__PurgeGraceMinutes` | no | 60 | soft-deleted documents and abandoned uploads older than this are purged |
+| `Storage__PurgeIntervalMinutes` | no | 10 | purge loop period in the Worker |
+
+Objects are keyed `kb/{kbId}/{documentId}/{versionId}` (GUIDs only). Both adapters accept only `A-Z a-z 0-9 _ - /` between
+non-empty segments (no dots, backslashes, colons, percent signs, Windows device names, more than 512 chars), so traversal
+is impossible by construction; the local adapter also checks the resolved path stays under the root.
+
+- **Local**: streams to a temporary sibling file, flushes to disk, then renames over the target (atomic; a failed or
+  cancelled write publishes nothing). The root must be writable only by the service account (the images create it with
+  mode 0750 for uid 1654). A crash can leave a `*.tmp` file next to an object; they are harmless and not yet swept.
+- **S3**: AWS SDK (`AWSSDK.S3`) through `TransferUtility` (single PUT, or multipart for large or unknown-length streams;
+  failed multipart uploads are aborted), always with SSE-S3 (`AES256`) and no ACL (objects are private by default; **enable
+  Block Public Access and ACL-disabled ownership on the bucket**, that is deployment config). SDK retry defaults apply
+  (3 attempts) with a 2 minute request timeout; integrity checksums are `WHEN_REQUIRED` for S3-compatible endpoints. No
+  credentials are ever configured here: the SDK default chain is used (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, a shared
+  profile, or an instance/task role). Nothing in this repository, CI or the tests creates or needs a cloud resource: the
+  S3 adapter is tested against an in-process stub of the S3 API; an optional smoke test (`Category=S3`) runs against a real
+  S3-compatible endpoint only when `S3_TEST_SERVICE_URL` (and `S3_TEST_BUCKET`, credentials) are set, otherwise it is
+  reported as skipped. It has not been run against real S3 in this phase.
+- **Worker**: registers persistence, storage and `DocumentPurgeService` (a `BackgroundService`) only; no Jwt/Seed options.
+  It needs `Database__ConnectionString` and the same `Storage__*` settings as the API (Compose sets both). Every
+  `PurgeIntervalMinutes` (and once at start) it fails Pending/Uploading versions older than the grace period, deletes their
+  objects, then deletes the objects and rows of documents soft-deleted longer than the grace period. It logs counts only.
+  The Worker still has no health endpoint.
+
 ### Quick start (local run)
 
 1. `cp .env.example .env`, set a strong `MSSQL_SA_PASSWORD`, then `docker compose up -d sqlserver` and wait for `healthy`.
@@ -261,7 +296,7 @@ interpolation and in shells) and always contain upper, lower, digit and symbol.
 Fixed in `docker-compose.yml` (not secrets): `ASPNETCORE_ENVIRONMENT=Production`, `ForwardedHeaders__Enabled=true` with
 `__KnownNetworks__0..2` = `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. `RateLimit__*` is deliberately not set
 (production defaults 10/30 per minute). Placeholders for later phases are commented in `.env.example`
-(`Storage__*` for Phase 3, `Ai__Ollama__BaseUrl=http://host.docker.internal:11434`).
+(`Ai__Ollama__BaseUrl=http://host.docker.internal:11434`); `Storage__*` is fixed in the Compose file (local volume).
 
 Only `MSSQL_SA_PASSWORD` uses Compose's `${VAR:?message}`: Compose interpolates the whole file for every command, so
 `:?` on deploy-only values would break `docker compose up -d sqlserver` for a dev `.env` that holds only the SA
@@ -298,7 +333,7 @@ unreachable" for an internet address, the web container cannot resolve `db`); `f
 `api`. A worker that later needs host Ollama gets an egress network then.
 
 Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
-`/var/lib/enterprise-rag/documents` in `api` and `worker`, for Phase 3 local storage). The API and Worker images create
+`/var/lib/enterprise-rag/documents` in `api` and `worker`, for document storage). The API and Worker images create
 that directory owned by uid 1654 (mode 750), and Docker copies the ownership into a new, empty named volume on first
 mount, so the non-root apps can write to it despite `read_only: true` (verified in both containers). Dev data lives in
 the separate `sqlserver-data` volume. `down` keeps volumes; `reset --yes` / `down -v` deletes only the deploy volumes.

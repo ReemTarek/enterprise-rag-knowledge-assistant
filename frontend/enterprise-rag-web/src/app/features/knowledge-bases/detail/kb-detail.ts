@@ -26,6 +26,7 @@ import { ConfirmDialog, ConfirmDialogData } from '../../../shared/confirm-dialog
 import { ErrorBanner } from '../../../shared/error-banner/error-banner';
 import { NotFound } from '../../../shared/not-found/not-found';
 import { notBlank } from '../../../shared/validators/not-blank';
+import { DocumentsTab } from '../../documents/documents-tab/documents-tab';
 import { KbApi } from '../kb.api';
 import { DESCRIPTION_MAX_LENGTH, KnowledgeBase, NAME_MAX_LENGTH } from '../kb.models';
 import { KbMembers } from '../members/kb-members';
@@ -48,6 +49,7 @@ type ConflictKind = 'changed' | 'required';
     ErrorBanner,
     NotFound,
     KbMembers,
+    DocumentsTab,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './kb-detail.scss',

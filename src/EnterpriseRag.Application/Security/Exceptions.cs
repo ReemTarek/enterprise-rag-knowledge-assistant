@@ -4,6 +4,9 @@ namespace EnterpriseRag.Application.Security;
 public sealed class NotFoundException(string message) : Exception(message)
 {
     public const string KnowledgeBase = "Knowledge base not found.";
+
+    /// <summary>Missing, soft-deleted, in another knowledge base, or a version that is not visible: always this text.</summary>
+    public const string Document = "Document not found.";
 }
 
 /// <summary>Caller is known but lacks the required role. Maps to HTTP 403.</summary>

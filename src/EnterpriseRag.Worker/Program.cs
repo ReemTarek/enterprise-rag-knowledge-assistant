@@ -1,3 +1,4 @@
+using EnterpriseRag.Worker;
 using EnterpriseRag.Shared.Options;
 using Serilog;
 using Serilog.Formatting.Compact;
@@ -23,6 +24,7 @@ builder.Services.AddSerilog((services, logger) =>
 
 builder.Services.AddValidatedOptions<AiOptions>(builder.Configuration, "Ai");
 builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
+builder.Services.AddDocumentPurge(builder.Configuration);
 
 var host = builder.Build();
 await host.RunAsync();

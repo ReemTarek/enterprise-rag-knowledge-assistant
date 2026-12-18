@@ -28,6 +28,7 @@ const exampleFile = path.join(repoRoot, '.env.example');
 const webDir = path.join(repoRoot, 'frontend', 'enterprise-rag-web');
 const isWindows = process.platform === 'win32';
 const COMPOSE = ['compose', '--profile', 'deploy'];
+const WORKER_SETTLE_SAMPLES = 5;
 const SERVICES = ['db', 'migrate', 'api', 'worker', 'web'];
 const READY_TIMEOUT_MS = 10 * 60_000;
 
@@ -301,6 +302,21 @@ function serviceStates() {
   );
 }
 
+/**
+ * The worker has no endpoint, so "up" is judged on container state: running is good, created/missing is still
+ * starting (it waits for db + migrate), anything else (restarting, exited, dead, paused...) is a failure. Returns a
+ * message for a failure, otherwise null.
+ */
+export function workerFailure(states) {
+  const w = states.worker;
+  if (!w || w.state === 'created') return null;
+  if (w.state === 'running' && (!w.health || w.health === 'healthy')) return null;
+  return `worker is not running (state=${w.state}${w.health ? `, health=${w.health}` : ''}${w.exit ? `, exit=${w.exit}` : ''}). See: node scripts/deploy-local.mjs logs worker`;
+}
+
+/** True once the worker container is running (the stack is only "up" when this holds). */
+export const workerRunning = (states) => states.worker?.state === 'running' && workerFailure(states) === null;
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function webUrl(values) {
@@ -331,8 +347,19 @@ async function waitReady(values) {
       fail(
         `migrate exited with ${states.migrate.exit}. See: node scripts/deploy-local.mjs logs migrate`,
       );
+    const workerProblem = workerFailure(states);
+    if (workerProblem) fail(workerProblem);
     const status = states.web?.health === 'healthy' ? await httpStatus(`${probe}/health/ready`) : 0;
-    if (status === 200) return;
+    if (status === 200 && workerRunning(states)) {
+      // A crash-looping container alternates running/restarting: it must stay running through a short settle window.
+      for (let i = 0; i < WORKER_SETTLE_SAMPLES; i++) {
+        await delay(2000);
+        const again = serviceStates();
+        const problem = workerFailure(again) ?? (workerRunning(again) ? null : 'worker is not running');
+        if (problem) fail(problem);
+      }
+      return;
+    }
     if (Date.now() > deadline) {
       fail(
         `The stack was not ready within ${READY_TIMEOUT_MS / 60_000} min. Inspect: node scripts/deploy-local.mjs status / logs api`,

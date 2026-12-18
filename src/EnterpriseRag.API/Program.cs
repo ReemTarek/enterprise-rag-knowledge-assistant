@@ -14,6 +14,10 @@ using Serilog.Formatting.Compact;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Request bodies are small by default (JSON); only the upload endpoints raise their own limit to the file cap plus the
+// multipart envelope (MultipartUpload sets it per request from StorageOptions).
+builder.WebHost.ConfigureKestrel(kestrel => kestrel.Limits.MaxRequestBodySize = 1024 * 1024);
+
 builder.Host.UseSerilog((context, services, logger) =>
 {
     logger
@@ -57,6 +61,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+// Document files: needs Storage__Provider and Storage__Local__RootPath (or Storage__S3__*) in every host that runs the API.
+builder.Services.AddDocumentStorage(builder.Configuration);
 builder.Services.AddValidatedOptions<AiOptions>(builder.Configuration, "Ai");
 builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
 
@@ -113,8 +119,9 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseRouting();
-app.UseRateLimiter();
+// Authentication first: the upload limit is per signed-in user (the token endpoints stay per client IP).
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/", () => "EnterpriseRag API").AllowAnonymous();

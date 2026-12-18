@@ -38,6 +38,19 @@ describe('authInterceptor', () => {
     }
   });
 
+  it('Interceptor_BlobErrorBody_RecoversProblemDetails', async () => {
+    signIn();
+    let error: unknown;
+    t.http.get('/api/blob', { responseType: 'blob' }).subscribe({ error: (e) => (error = e) });
+    t.ctrl.expectOne('/api/blob').flush(
+      new Blob([JSON.stringify({ type: PROBLEM_TYPES.notFound, title: 'x', status: 404, correlationId: 'cid-blob' })]),
+      { status: 404, statusText: 'Not Found' },
+    );
+    await vi.waitFor(() => expect(error).toBeInstanceOf(ApiError));
+    expect((error as ApiError).type).toBe(PROBLEM_TYPES.notFound);
+    expect((error as ApiError).correlationId).toBe('cid-blob');
+  });
+
   it('Interceptor_DoesNotTouchNonApiUrls', () => {
     signIn();
     let error: unknown;

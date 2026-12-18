@@ -119,6 +119,11 @@
             </dl>
           </ng-template>
         </mat-tab>
+        <mat-tab [label]="'kb.detail.tabs.documents' | transloco">
+          <ng-template matTabContent>
+            <app-documents-tab [kbId]="k.id" [role]="k.myRole" />
+          </ng-template>
+        </mat-tab>
         <mat-tab [label]="'kb.detail.tabs.members' | transloco">
           <ng-template matTabContent>
             <app-kb-members

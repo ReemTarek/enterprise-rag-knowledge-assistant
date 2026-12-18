@@ -1,4 +1,4 @@
-import { HttpClient, HttpHeaders, HttpParams, HttpResponse } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpHeaders, HttpParams, HttpResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
@@ -51,12 +51,42 @@ export class ApiClientService {
     return this.http.post<T>(url, body, { ...this.options(url, options), observe: 'response' });
   }
 
+  patchResponse<T>(
+    url: string,
+    body: unknown,
+    options?: ApiRequestOptions,
+  ): Observable<HttpResponse<T>> {
+    return this.http.patch<T>(url, body, { ...this.options(url, options), observe: 'response' });
+  }
+
   putResponse<T>(
     url: string,
     body: unknown,
     options?: ApiRequestOptions,
   ): Observable<HttpResponse<T>> {
     return this.http.put<T>(url, body, { ...this.options(url, options), observe: 'response' });
+  }
+
+  /** Multipart upload with progress events (`UploadProgress`, then the final `Response`). Cancel by unsubscribing. */
+  postFormWithProgress<T>(
+    url: string,
+    body: FormData,
+    options?: ApiRequestOptions,
+  ): Observable<HttpEvent<T>> {
+    return this.http.post<T>(url, body, {
+      ...this.options(url, options),
+      reportProgress: true,
+      observe: 'events',
+    });
+  }
+
+  /** Binary download through the authenticated client (the bearer header, never a token in the URL). */
+  getBlob(url: string, options?: ApiRequestOptions): Observable<HttpResponse<Blob>> {
+    return this.http.get(url, {
+      ...this.options(url, options),
+      observe: 'response',
+      responseType: 'blob',
+    });
   }
 
   private options(url: string, options?: ApiRequestOptions) {

@@ -16,6 +16,8 @@ export class ApiError extends Error {
   readonly title: string;
   readonly correlationId?: string;
   readonly errors?: Record<string, string[]>;
+  readonly code?: string;
+  readonly existingDocumentId?: string;
   readonly problem: ProblemDetails;
   readonly isPasswordChangeRequired: boolean;
 
@@ -28,6 +30,8 @@ export class ApiError extends Error {
     this.title = problem.title;
     this.correlationId = problem.correlationId;
     this.errors = problem.errors;
+    this.code = problem.code;
+    this.existingDocumentId = problem.existingDocumentId;
     this.isPasswordChangeRequired = problem.type === PROBLEM_TYPES.passwordChangeRequired;
   }
 }
@@ -45,6 +49,33 @@ function validationErrors(v: unknown): Record<string, string[]> | undefined {
     out[field] = messages as string[];
   }
   return out;
+}
+
+/**
+ * A request made with `responseType: 'blob'` delivers even its error body as a Blob. This reads that Blob as text and,
+ * when it is JSON, returns the same response with the parsed body so toApiError can recover code/correlationId.
+ * Anything else (not a Blob, unreadable, not JSON) is returned unchanged.
+ */
+export async function parseBlobError(response: HttpErrorResponse): Promise<HttpErrorResponse> {
+  if (!(response.error instanceof Blob)) return response;
+  try {
+    const parsed: unknown = JSON.parse(await response.error.text());
+    return new HttpErrorResponse({
+      error: isRecord(parsed) ? parsed : null,
+      headers: response.headers,
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url ?? undefined,
+    });
+  } catch {
+    return new HttpErrorResponse({
+      error: null,
+      headers: response.headers,
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url ?? undefined,
+    });
+  }
 }
 
 /** Statuses a proxy/gateway uses when the upstream API is down or unreachable. */
@@ -85,5 +116,7 @@ export function toApiError(response: HttpErrorResponse): ApiError {
     detail: str(body['detail']),
     correlationId: str(body['correlationId']) ?? headerCorrelationId,
     errors: validationErrors(body['errors']),
+    code: str(body['code']),
+    existingDocumentId: str(body['existingDocumentId']),
   });
 }

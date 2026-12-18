@@ -1,7 +1,9 @@
+using System.Reflection;
 using System.Text.Json;
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.KnowledgeBases;
 
@@ -45,6 +47,20 @@ public sealed class InMemoryAppDbContext : IAppDbContext
 
     public IQueryable<AuditLog> AuditLogs => _auditLogs.AsQueryable();
 
+    // Documents model the EF behaviour the upload compensation depends on: the "database" state is the snapshot taken at
+    // the last successful save, and a ConflictException clears the "change tracker" — i.e. every document object is
+    // replaced by a fresh copy of the committed state (handlers must re-query, exactly as with EF).
+    private List<Document> _documents = [];
+    private List<Document> _committedDocuments = [];
+
+    /// <summary>Like the EF port: the soft-delete filter hides deleted documents.</summary>
+    public IQueryable<Document> Documents => _documents.Where(d => !d.IsDeleted).AsQueryable();
+
+    public IQueryable<Document> AllDocuments => _documents.AsQueryable();
+
+    /// <summary>Committed (last successfully saved) document state.</summary>
+    public IReadOnlyList<Document> CommittedDocuments => _committedDocuments;
+
     /// <summary>Successful saves only.</summary>
     public int SaveCount { get; private set; }
 
@@ -59,6 +75,23 @@ public sealed class InMemoryAppDbContext : IAppDbContext
             case KnowledgeBase kb: _knowledgeBases.Add(kb); break;
             case RefreshToken t: _refreshTokens.Add(t); break;
             case AuditLog a: _auditLogs.Add(a); break;
+            case Document d: _documents.Add(d); break;
+            default: throw new NotSupportedException(typeof(T).Name);
+        }
+    }
+
+    /// <summary>Seeds a document as if another request had already committed it.</summary>
+    public void AddCommitted(Document document)
+    {
+        _documents.Add(document);
+        _committedDocuments.Add(Clone(document));
+    }
+
+    public void Remove<T>(T entity) where T : class
+    {
+        switch (entity)
+        {
+            case Document d: _documents.Remove(d); break;
             default: throw new NotSupportedException(typeof(T).Name);
         }
     }
@@ -71,15 +104,48 @@ public sealed class InMemoryAppDbContext : IAppDbContext
         }
     }
 
+    public void SetExpectedRowVersion(Document document, byte[] rowVersion)
+    {
+        if (!document.RowVersion.AsSpan().SequenceEqual(rowVersion))
+        {
+            throw new ConcurrencyConflictException("The document was modified by someone else.");
+        }
+    }
+
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
         if (SaveFailures.TryDequeue(out var failure))
         {
+            if (failure is ConflictException)
+            {
+                _documents = _committedDocuments.Select(Clone).ToList();
+            }
+
             throw failure;
         }
 
         SaveCount++;
+        foreach (var document in _documents.Where(d => d.RowVersion.Length == 0))
+        {
+            document.RowVersion = BitConverter.GetBytes((long)SaveCount); // the database assigns a rowversion on insert
+        }
+
+        _committedDocuments = _documents.Select(Clone).ToList();
         return Task.FromResult(1);
+    }
+
+    private static readonly MethodInfo MemberwiseCloneMethod =
+        typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static readonly FieldInfo VersionsField =
+        typeof(Document).GetField("_versions", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static Document Clone(Document source)
+    {
+        var copy = (Document)MemberwiseCloneMethod.Invoke(source, null)!;
+        var versions = source.Versions.Select(v => (DocumentVersion)MemberwiseCloneMethod.Invoke(v, null)!).ToList();
+        VersionsField.SetValue(copy, versions);
+        return copy;
     }
 }
 

@@ -83,7 +83,11 @@ public sealed partial class GlobalExceptionHandler(
         AuthenticationFailedException => Problem(StatusCodes.Status401Unauthorized, "Unauthorized", AuthenticationFailedException.GenericMessage),
         AccessDeniedException => Problem(StatusCodes.Status403Forbidden, "Forbidden", exception.Message),
         NotFoundException => Problem(StatusCodes.Status404NotFound, "Not found", exception.Message),
+        FileRejectedException rejected => FileRejected(rejected),
+        UploadRequestException upload => Problem(
+            upload.StatusCode, ReasonPhrases.GetReasonPhrase(upload.StatusCode), upload.Message),
         ConcurrencyConflictException => Problem(StatusCodes.Status412PreconditionFailed, "Precondition Failed", exception.Message),
+        DuplicateDocumentException duplicate => Duplicate(duplicate),
         ConflictException => Problem(StatusCodes.Status409Conflict, "Conflict", exception.Message),
         BadHttpRequestException bad => Problem(bad.StatusCode, ReasonPhrases.GetReasonPhrase(bad.StatusCode), "The request could not be processed."),
         _ => Problem(
@@ -91,6 +95,29 @@ public sealed partial class GlobalExceptionHandler(
             "An unexpected error occurred",
             environment.IsDevelopment() ? exception.Message : "An unexpected error occurred. Include the correlation id when contacting support."),
     };
+
+    private static ProblemDetails FileRejected(FileRejectedException rejected)
+    {
+        var (status, type, detail) = rejected.Code switch
+        {
+            FileRejectionCodes.TooLarge => (StatusCodes.Status413PayloadTooLarge, ProblemTypes.PayloadTooLarge, "The file is larger than the allowed size."),
+            FileRejectionCodes.UnsupportedType => (StatusCodes.Status415UnsupportedMediaType, ProblemTypes.UnsupportedMediaType, "Only PDF, DOCX and TXT files are accepted."),
+            FileRejectionCodes.ContentMismatch => (StatusCodes.Status415UnsupportedMediaType, ProblemTypes.UnsupportedMediaType, "The file content does not match its type."),
+            FileRejectionCodes.Empty => (StatusCodes.Status422UnprocessableEntity, ProblemTypes.FileRejected, "The file is empty."),
+            FileRejectionCodes.Malware => (StatusCodes.Status422UnprocessableEntity, ProblemTypes.FileRejected, "The file was rejected by the content scan."),
+            _ => (StatusCodes.Status422UnprocessableEntity, ProblemTypes.FileRejected, "The file is corrupt or cannot be processed."),
+        };
+        var problem = Problem(status, ReasonPhrases.GetReasonPhrase(status), detail, type);
+        problem.Extensions["code"] = rejected.Code;
+        return problem;
+    }
+
+    private static ProblemDetails Duplicate(DuplicateDocumentException duplicate)
+    {
+        var problem = Problem(StatusCodes.Status409Conflict, "Conflict", duplicate.Message);
+        problem.Extensions["existingDocumentId"] = duplicate.ExistingDocumentId;
+        return problem;
+    }
 
     private static ProblemDetails Problem(int status, string title, string detail, string? type = null) =>
         new() { Type = type ?? ProblemTypes.ForStatus(status), Status = status, Title = title, Detail = detail };

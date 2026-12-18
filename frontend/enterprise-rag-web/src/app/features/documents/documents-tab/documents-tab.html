@@ -1,0 +1,307 @@
+<h2 tabindex="-1">{{ 'documents.heading' | transloco }}</h2>
+
+<div class="visually-hidden" role="status" aria-live="polite" data-testid="upload-live">
+  {{ announcement() }}
+</div>
+
+@if (canWrite()) {
+  <app-dropzone class="dropzone" (filesPicked)="onFiles($event)" />
+} @else {
+  <p class="hint" data-testid="viewer-hint">{{ 'documents.viewerHint' | transloco }}</p>
+}
+
+@if (hasQueue()) {
+  <section class="queue" [attr.aria-label]="'documents.queue.label' | transloco">
+    <div class="queue-head">
+      <h3>{{ 'documents.queue.heading' | transloco }}</h3>
+      <button mat-button type="button" data-testid="clear-finished" (click)="clearFinished()">
+        {{ 'documents.queue.clear' | transloco }}
+      </button>
+    </div>
+    <ul>
+      @for (item of queue.items(); track item.id) {
+        <li
+          class="queue-item"
+          data-testid="queue-item"
+          [attr.data-status]="item.status"
+          [attr.data-queue-id]="item.id"
+        >
+          <div class="queue-line">
+            <bdi class="queue-name" [title]="item.name">{{ item.name }}</bdi>
+            <span class="queue-state">{{
+              'documents.queue.status.' + item.status | transloco
+            }}</span>
+            <span class="queue-actions">
+              @if (item.status === 'queued' || item.status === 'uploading') {
+                <button
+                  mat-button
+                  type="button"
+                  data-testid="cancel-upload"
+                  [attr.aria-label]="
+                    'documents.queue.cancelFor' | transloco: { name: isolate(item.name) }
+                  "
+                  (click)="cancelUpload(item.id)"
+                >
+                  {{ 'common.cancel' | transloco }}
+                </button>
+              }
+              @if (item.status === 'error' && item.retryable) {
+                <button
+                  mat-button
+                  type="button"
+                  data-testid="retry-upload"
+                  [attr.aria-label]="
+                    'documents.queue.retryFor' | transloco: { name: isolate(item.name) }
+                  "
+                  (click)="retryUpload(item.id)"
+                >
+                  {{ 'common.retry' | transloco }}
+                </button>
+              }
+              @if (item.status !== 'queued' && item.status !== 'uploading') {
+                <button
+                  mat-button
+                  type="button"
+                  data-testid="dismiss-upload"
+                  [attr.aria-label]="
+                    'documents.queue.dismissFor' | transloco: { name: isolate(item.name) }
+                  "
+                  (click)="dismissUpload(item.id)"
+                >
+                  {{ 'documents.queue.dismiss' | transloco }}
+                </button>
+              }
+            </span>
+          </div>
+          @if (item.status === 'uploading') {
+            <mat-progress-bar
+              mode="determinate"
+              [value]="item.progress"
+              [attr.aria-label]="
+                'documents.queue.progressFor' | transloco: { name: isolate(item.name) }
+              "
+            />
+          }
+          @if (item.status === 'error' && item.errorKey) {
+            <p class="queue-error" role="alert">
+              {{ item.errorKey | transloco }}
+              @if (item.correlationId) {
+                <span class="ref">{{
+                  'errors.correlationId' | transloco: { id: item.correlationId }
+                }}</span>
+              }
+              @if (item.existingDocumentId; as existing) {
+                <button
+                  mat-button
+                  type="button"
+                  class="link"
+                  data-testid="open-existing"
+                  (click)="openVersions(existing)"
+                >
+                  {{ 'documents.error.showExisting' | transloco }}
+                </button>
+              }
+            </p>
+          }
+        </li>
+      }
+    </ul>
+  </section>
+}
+
+@if (conflict(); as kind) {
+  <div class="changed" data-testid="changed-banner" role="alert">
+    <p>
+      {{
+        (kind === 'changed' ? 'documents.changedElsewhere' : 'errors.preconditionRequired')
+          | transloco
+      }}
+    </p>
+    <button mat-stroked-button type="button" data-testid="reload" (click)="reload()">
+      {{ 'documents.reload' | transloco }}
+    </button>
+  </div>
+}
+@if (actionErrorKey(); as key) {
+  <div class="gap" data-testid="documents-action-error">
+    <app-error-banner [messageKey]="key" [correlationId]="correlationId()" />
+  </div>
+}
+
+@switch (state()) {
+  @case ('loading') {
+    <p role="status" aria-live="polite">{{ 'documents.loading' | transloco }}</p>
+    <mat-progress-bar mode="indeterminate" [attr.aria-label]="'common.loading' | transloco" />
+  }
+  @case ('error') {
+    <div data-testid="documents-error">
+      <app-error-banner [messageKey]="errorKey()" [correlationId]="correlationId()" />
+      <button mat-stroked-button type="button" class="gap" data-testid="retry" (click)="load()">
+        {{ 'common.retry' | transloco }}
+      </button>
+    </div>
+  }
+  @case ('ready') {
+    @if (failedCount() > 0) {
+      <div class="failed-bar" data-testid="failed-notice">
+        <p>
+          {{
+            failedNoticeKey() | transloco: { count: failedCount() }
+          }}
+        </p>
+        <mat-checkbox
+          data-testid="show-failed"
+          [checked]="showFailed()"
+          (change)="toggleFailed($event.checked)"
+        >
+          {{ 'documents.failed.toggle' | transloco }}
+        </mat-checkbox>
+      </div>
+    }
+
+    @if (total() === 0 && items().length === 0) {
+      <div class="empty" data-testid="empty-state" role="status">
+        <p>{{ 'documents.empty' | transloco }}</p>
+        <p>
+          {{ (canWrite() ? 'documents.emptyHintEditor' : 'documents.emptyHintViewer') | transloco }}
+        </p>
+      </div>
+    } @else if (items().length > 0) {
+      <div class="table-wrap">
+        <table [attr.aria-label]="'documents.tableLabel' | transloco">
+          <thead>
+            <tr>
+              <th scope="col">{{ 'documents.columns.title' | transloco }}</th>
+              <th scope="col">{{ 'documents.columns.type' | transloco }}</th>
+              <th scope="col">{{ 'documents.columns.size' | transloco }}</th>
+              <th scope="col">{{ 'documents.columns.status' | transloco }}</th>
+              <th scope="col">{{ 'documents.columns.version' | transloco }}</th>
+              <th scope="col">{{ 'documents.columns.updated' | transloco }}</th>
+              <th scope="col">
+                <span class="visually-hidden">{{ 'common.actions' | transloco }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (d of items(); track d.id) {
+              <tr data-testid="document-row">
+                <td class="name">
+                  <bdi class="title" [title]="d.title">{{ d.title }}</bdi>
+                  @if (d.currentVersion; as v) {
+                    <bdi class="file" [title]="v.originalFileName">{{ v.originalFileName }}</bdi>
+                  }
+                </td>
+                <td>
+                  @if (fileTypeOf(d.currentVersion?.originalFileName); as type) {
+                    <span class="chip type">{{ type }}</span>
+                  }
+                </td>
+                <td>{{ d.currentVersion?.sizeBytes | fileSize: lang() }}</td>
+                <td>
+                  <span
+                    class="chip"
+                    data-testid="status-chip"
+                    [class.failed]="d.status === 'Failed'"
+                    >{{ 'documents.status.' + d.status | transloco }}</span
+                  >
+                </td>
+                <td>{{ d.currentVersion ? 'v' + d.currentVersion.versionNumber : '' }}</td>
+                <td>{{ d.updatedAt ?? d.createdAt | date: 'medium' : undefined : lang() }}</td>
+                <td class="row-actions">
+                  @if (!isFailedUpload(d)) {
+                    @if (d.currentVersion) {
+                      <button
+                        mat-stroked-button
+                        type="button"
+                        data-testid="download"
+                        [disabled]="busyId() !== null"
+                        [attr.aria-label]="
+                          'documents.actions.downloadFor' | transloco: { name: isolate(d.title) }
+                        "
+                        (click)="download(d)"
+                      >
+                        {{ 'documents.actions.download' | transloco }}
+                      </button>
+                    }
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      data-testid="versions"
+                      [attr.aria-label]="
+                        'documents.actions.versionsFor' | transloco: { name: isolate(d.title) }
+                      "
+                      (click)="openVersions(d.id, d.title)"
+                    >
+                      {{ 'documents.actions.versions' | transloco }}
+                    </button>
+                    @if (canWrite()) {
+                      <button
+                        mat-stroked-button
+                        type="button"
+                        data-testid="replace"
+                        [attr.aria-label]="
+                          'documents.actions.replaceFor' | transloco: { name: isolate(d.title) }
+                        "
+                        (click)="replacePicker.click()"
+                      >
+                        {{ 'documents.actions.replace' | transloco }}
+                      </button>
+                      <input
+                        #replacePicker
+                        type="file"
+                        hidden
+                        data-testid="replace-input"
+                        [accept]="accept"
+                        [attr.aria-label]="
+                          'documents.actions.replaceInput' | transloco: { name: isolate(d.title) }
+                        "
+                        (change)="onReplaceFile(d, replacePicker)"
+                      />
+                      <button
+                        mat-stroked-button
+                        type="button"
+                        data-testid="rename"
+                        [disabled]="busyId() !== null"
+                        [attr.aria-label]="
+                          'documents.actions.renameFor' | transloco: { name: isolate(d.title) }
+                        "
+                        (click)="rename(d)"
+                      >
+                        {{ 'documents.actions.rename' | transloco }}
+                      </button>
+                    }
+                  }
+                  @if (canWrite()) {
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      data-testid="delete"
+                      [disabled]="busyId() !== null"
+                      [attr.aria-label]="
+                        'documents.actions.deleteFor' | transloco: { name: isolate(d.title) }
+                      "
+                      (click)="delete(d)"
+                    >
+                      {{ 'common.delete' | transloco }}
+                    </button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+
+    @if (total() > 0) {
+      <mat-paginator
+        [length]="total()"
+        [pageIndex]="pageIndex()"
+        [pageSize]="pageSize()"
+        [pageSizeOptions]="pageSizes"
+        [showFirstLastButtons]="true"
+        (page)="onPage($event)"
+      />
+    }
+  }
+}

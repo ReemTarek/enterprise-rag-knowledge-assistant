@@ -9,8 +9,8 @@ import {
 } from '@angular/common/http';
 import { Injector, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, of, switchMap, throwError } from 'rxjs';
-import { ApiError, toApiError } from '../api/api-error';
+import { Observable, catchError, from, of, switchMap, throwError } from 'rxjs';
+import { ApiError, parseBlobError, toApiError } from '../api/api-error';
 import { AuthChannel } from './auth-channel';
 import { AuthService } from './auth.service';
 import { AuthStore } from './auth.store';
@@ -60,9 +60,25 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const outgoing = token !== null ? withBearer(req, token) : req;
 
   return next(outgoing).pipe(
-    catchError((error: unknown) => handleError(error, outgoing, token, next, injector)),
+    catchError((error: unknown) => handleErrorOf(error, outgoing, token, next, injector)),
   );
 };
+
+/** A Blob error body (responseType blob) must be read asynchronously first; every other error is handled synchronously. */
+function handleErrorOf(
+  error: unknown,
+  req: HttpRequest<unknown>,
+  sentToken: string | null,
+  next: HttpHandlerFn,
+  injector: Injector,
+): Observable<HttpEvent<unknown>> {
+  if (error instanceof HttpErrorResponse && error.error instanceof Blob) {
+    return from(parseBlobError(error)).pipe(
+      switchMap((parsed) => handleError(parsed, req, sentToken, next, injector)),
+    );
+  }
+  return handleError(error, req, sentToken, next, injector);
+}
 
 function handleError(
   error: unknown,
@@ -129,7 +145,7 @@ function recoverFrom401(
     switchMap((newToken) => {
       const retry = withBearer(req, newToken, true);
       return next(retry).pipe(
-        catchError((error: unknown) => handleError(error, retry, newToken, next, injector)),
+        catchError((error: unknown) => handleErrorOf(error, retry, newToken, next, injector)),
       );
     }),
   );

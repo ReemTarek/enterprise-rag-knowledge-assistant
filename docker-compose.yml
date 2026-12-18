@@ -57,8 +57,10 @@ x-api-env: &api-env
   ForwardedHeaders__KnownNetworks__0: 172.16.0.0/12
   ForwardedHeaders__KnownNetworks__1: 10.0.0.0/8
   ForwardedHeaders__KnownNetworks__2: 192.168.0.0/16
-  # Phase 3 (documents) adds Storage__* here (Storage__Local__RootPath=/var/lib/enterprise-rag/documents); AI phases add
-  # Ai__Ollama__BaseUrl (http://host.docker.internal:11434). See .env.example.
+  # Document files live on the documents-data volume (Storage__Provider=S3 plus Storage__S3__* switches to a bucket; credentials
+  # come from the AWS default chain, never from this file). AI phases add Ai__Ollama__BaseUrl (http://host.docker.internal:11434). See .env.example.
+  Storage__Provider: Local
+  Storage__Local__RootPath: /var/lib/enterprise-rag/documents
 
 services:
   # ---------------------------------------------------------------- dev profile
@@ -151,14 +153,18 @@ services:
       dockerfile: src/EnterpriseRag.Worker/Dockerfile
       args: *dotnet-build-args
     restart: unless-stopped
+    # ValidateOnStart: without the database and storage settings the worker exits at startup and restart-loops.
     environment:
       DOTNET_ENVIRONMENT: Production
+      Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
+      Storage__Provider: Local
+      Storage__Local__RootPath: /var/lib/enterprise-rag/documents
     tmpfs: [/tmp]
     volumes:
       - documents-data:/var/lib/enterprise-rag/documents
     pids_limit: 256
     mem_limit: 512m
-    # No healthcheck yet: the worker has no job loop and no endpoint, and its only process is PID 1 (if it dies, the
+    # No healthcheck yet: the worker runs the purge loop but has no endpoint, and its only process is PID 1 (if it dies, the
     # container exits and `restart: unless-stopped` restarts it), so a probe could only restate "the container runs".
     # A real liveness signal (heartbeat file or endpoint) arrives with the document-processing loop.
     depends_on:

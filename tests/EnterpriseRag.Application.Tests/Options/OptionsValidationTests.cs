@@ -247,6 +247,7 @@ public class RateLimitOptionsTests
         var o = sp.GetRequiredService<IOptions<RateLimitOptions>>().Value;
         Assert.Equal(10, o.LoginPermitsPerMinute);
         Assert.Equal(30, o.RefreshPermitsPerMinute);
+        Assert.Equal(20, o.UploadPermitsPerMinute);
     }
 
     [Fact]
@@ -267,6 +268,8 @@ public class RateLimitOptionsTests
     [InlineData("RateLimit:LoginPermitsPerMinute", "100001")]
     [InlineData("RateLimit:RefreshPermitsPerMinute", "0")]
     [InlineData("RateLimit:RefreshPermitsPerMinute", "-5")]
+    [InlineData("RateLimit:UploadPermitsPerMinute", "0")]
+    [InlineData("RateLimit:UploadPermitsPerMinute", "100001")]
     public void RateLimitOptions_OutOfRange_FailsValidation(string key, string value)
     {
         using var sp = Build(new() { [key] = value });

@@ -50,6 +50,40 @@ export interface KbMember {
   role: KbRole;
 }
 
+export interface DocumentVersionDto {
+  id: string;
+  versionNumber: number;
+  originalFileName: string;
+  contentType: string;
+  sizeBytes: number | null;
+  sha256: string | null;
+  status: string;
+}
+
+export interface DocumentDto {
+  id: string;
+  title: string;
+  status: string;
+  currentVersionId: string | null;
+  currentVersion: DocumentVersionDto | null;
+  versionCount: number;
+  rowVersion: string;
+  versions?: DocumentVersionDto[] | null;
+}
+
+export interface DocumentPage {
+  items: DocumentDto[];
+  totalCount: number;
+  failedCount: number;
+}
+
+/** A file part for the multipart upload routes. */
+export interface FilePart {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -219,6 +253,56 @@ export class ApiClient {
     );
   }
 
+  /** POST .../documents (multipart). Returns the raw response status and body so rejections can be asserted. */
+  async tryUpload(
+    kbId: string,
+    file: FilePart,
+    options: { title?: string } = {},
+  ): Promise<{ status: number; body: string; document?: DocumentDto }> {
+    const multipart: Record<string, string | FilePart> = {};
+    if (options.title) multipart['title'] = options.title;
+    multipart['file'] = file;
+    const res = await this.send('POST', `/api/knowledge-bases/${kbId}/documents`, { multipart });
+    const body = await res.text();
+    return {
+      status: res.status(),
+      body,
+      document: res.status() === 201 ? (JSON.parse(body) as DocumentDto) : undefined,
+    };
+  }
+
+  async uploadDocument(kbId: string, file: FilePart, options: { title?: string } = {}) {
+    const res = await this.tryUpload(kbId, file, options);
+    if (!res.document) throw new ApiError(res.status, res.body, `upload ${file.name}`);
+    return res.document;
+  }
+
+  /** POST .../documents/{id}/versions: a new version of an existing document. */
+  async replaceDocument(kbId: string, documentId: string, file: FilePart): Promise<DocumentDto> {
+    const res = await this.send(
+      'POST',
+      `/api/knowledge-bases/${kbId}/documents/${documentId}/versions`,
+      { multipart: { file } },
+    );
+    const body = await res.text();
+    if (res.status() !== 201) throw new ApiError(res.status(), body, `replace ${file.name}`);
+    return JSON.parse(body) as DocumentDto;
+  }
+
+  async listDocuments(kbId: string, includeFailed = false): Promise<DocumentPage> {
+    return this.json<DocumentPage>(
+      'GET',
+      `/api/knowledge-bases/${kbId}/documents?pageSize=50${includeFailed ? '&includeFailed=true' : ''}`,
+      200,
+      'list documents',
+    );
+  }
+
+  /** Raw status of a document call (for authorization assertions): no body check, no exception. */
+  async status(method: string, url: string, data?: unknown): Promise<number> {
+    return (await this.send(method, url, { data })).status();
+  }
+
   // --- plumbing -------------------------------------------------------------------------------------------------
 
   private async json<T>(
@@ -261,6 +345,7 @@ export class ApiClient {
       const res = await this.request.fetch(url, {
         method,
         data: opts.data,
+        multipart: opts.multipart,
         headers,
         failOnStatusCode: false,
       });
@@ -277,6 +362,7 @@ export class ApiClient {
 
 interface SendOptions {
   data?: unknown;
+  multipart?: Record<string, string | FilePart>;
   headers?: Record<string, string>;
   /** false for anonymous endpoints (login, refresh, logout). */
   auth?: boolean;

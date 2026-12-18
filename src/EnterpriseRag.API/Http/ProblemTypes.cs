@@ -24,6 +24,9 @@ public static class ProblemTypes
     public const string PreconditionRequired = Base + "precondition-required";
     public const string TooManyRequests = Base + "too-many-requests";
     public const string InternalError = Base + "internal-error";
+    public const string FileRejected = Base + "file-rejected";
+    public const string PayloadTooLarge = Base + "payload-too-large";
+    public const string UnsupportedMediaType = Base + "unsupported-media-type";
 
     /// <summary>The default type for a status code; codes without a dedicated kind get <c>.../http-{status}</c>.</summary>
     public static string ForStatus(int status) => status switch
@@ -35,6 +38,9 @@ public static class ProblemTypes
         StatusCodes.Status409Conflict => Conflict,
         StatusCodes.Status412PreconditionFailed => PreconditionFailed,
         StatusCodes.Status428PreconditionRequired => PreconditionRequired,
+        StatusCodes.Status413PayloadTooLarge => PayloadTooLarge,
+        StatusCodes.Status415UnsupportedMediaType => UnsupportedMediaType,
+        StatusCodes.Status422UnprocessableEntity => FileRejected,
         StatusCodes.Status429TooManyRequests => TooManyRequests,
         StatusCodes.Status500InternalServerError => InternalError,
         _ => Base + "http-" + status.ToString(System.Globalization.CultureInfo.InvariantCulture),

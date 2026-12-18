@@ -17,11 +17,22 @@ describe('error-message', () => {
       [PROBLEM_TYPES.preconditionFailed, 'errors.preconditionFailed'],
       [PROBLEM_TYPES.preconditionRequired, 'errors.preconditionRequired'],
       [PROBLEM_TYPES.tooManyRequests, 'errors.tooManyRequests'],
+      [PROBLEM_TYPES.fileRejected, 'errors.fileRejected'],
+      [PROBLEM_TYPES.payloadTooLarge, 'errors.payloadTooLarge'],
+      [PROBLEM_TYPES.unsupportedMediaType, 'errors.unsupportedMediaType'],
       [NETWORK_ERROR_TYPE, 'errors.network'],
       [PROBLEM_TYPES.internalError, 'errors.generic'],
       ['https://example.test/unknown', 'errors.generic'],
     ];
     for (const [type, key] of cases) expect(messageKeyFor(err(type))).toBe(key);
+  });
+
+  it('ErrorMessage_MapsDocumentProblemTypes', () => {
+    expect(messageKeyFor(err(PROBLEM_TYPES.fileRejected, 422))).toBe('errors.fileRejected');
+    expect(messageKeyFor(err(PROBLEM_TYPES.payloadTooLarge, 413))).toBe('errors.payloadTooLarge');
+    expect(messageKeyFor(err(PROBLEM_TYPES.unsupportedMediaType, 415))).toBe(
+      'errors.unsupportedMediaType',
+    );
   });
 
   it('ErrorMessage_KeysOnType_NotStatus', () => {
