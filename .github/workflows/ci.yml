@@ -226,3 +226,149 @@ jobs:
           path: frontend/enterprise-rag-web/e2e-stack.log
           retention-days: 3
           if-no-files-found: ignore
+
+  # The whole application as a user deploys it (docker-compose.yml, profile `deploy`): build every image from the
+  # Dockerfiles, start db -> migrate -> api + worker -> web, then drive the real nginx entry point with the deployed
+  # Playwright project (seed-admin sign-in, forced password change, second browser context).
+  # No layer cache on purpose (see docs/INFRASTRUCTURE.md "CI"): a plain `compose build` keeps the job simple and
+  # needs no registry or cache credentials. No `docker login`, no image push, no secrets of the repository.
+  # The deployment secrets are generated INSIDE this job (CSPRNG, git-ignored .env, runner only) and masked before
+  # any later step could print them. Playwright report/results of this project are NEVER uploaded (they could show
+  # the admin passwords); on failure only a text file with container state and (verified secret-free) logs is kept.
+  container-smoke:
+    name: Container deployment smoke test
+    runs-on: ubuntu-latest
+    needs: [build-test, frontend]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: frontend/enterprise-rag-web/package-lock.json
+
+      - name: Install frontend dependencies (Playwright)
+        working-directory: frontend/enterprise-rag-web
+        run: npm ci
+
+      - name: Playwright version
+        id: pw
+        working-directory: frontend/enterprise-rag-web
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+
+      - name: Install Chromium (and OS dependencies)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        working-directory: frontend/enterprise-rag-web
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium OS dependencies (browser from cache)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        working-directory: frontend/enterprise-rag-web
+        run: npx playwright install-deps chromium
+
+      # Random secrets into the runner-local, git-ignored .env; the helper never prints them.
+      - name: Generate the deployment environment
+        run: node scripts/deploy-local.mjs env
+
+      # Prints ONLY ::add-mask:: commands (never a value in clear text); must stay before every step that could echo one.
+      - name: Mask the generated secrets
+        run: |
+          node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            import { parseEnv, SECRET_KEYS } from './scripts/deploy-local.mjs';
+            const values = parseEnv(readFileSync('.env', 'utf8'));
+            for (const key of SECRET_KEYS) {
+              if (!values[key]) throw new Error(key + ' missing from .env');
+              console.log('::add-mask::' + values[key]);
+            }
+          "
+
+      - name: Build and start the stack
+        run: node scripts/deploy-local.mjs up
+
+      # Informational: the exit code of the API image without configuration on native Linux (Docker Desktop showed 139).
+      # Prints only the exit code and the exception type name, never a value.
+      - name: Diagnostic - API exit code without configuration
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set +e
+          docker run --rm -e ASPNETCORE_ENVIRONMENT=Production enterprise-rag-api:local > "$RUNNER_TEMP/noconfig.txt" 2>&1
+          code=$?
+          echo "config-less API container exit code: $code"
+          echo "::notice title=Config-less API exit code::exit=$code"
+          echo "exception type: $(grep -m1 -oE '[A-Za-z]+(\.[A-Za-z]+)*Exception' "$RUNNER_TEMP/noconfig.txt" | head -n 1)"
+          rm -f "$RUNNER_TEMP/noconfig.txt"
+
+      - name: Deployed smoke test
+        env:
+          CI: "true"
+        run: node scripts/deploy-local.mjs smoke
+
+      # The smoke test changes the admin password and saves the new one; mask it before logs are printed.
+      - name: Mask the rotated admin password
+        if: always()
+        run: |
+          node -e "
+            const f = 'frontend/enterprise-rag-web/e2e/.auth/deployed-admin.json';
+            if (require('node:fs').existsSync(f)) console.log('::add-mask::' + require(require('node:path').resolve(f)).password);
+          "
+
+      - name: Container state and logs
+        if: always()
+        run: |
+          export CI_DEPLOY_LOGS="$RUNNER_TEMP/deploy-logs.txt"
+          echo "CI_DEPLOY_LOGS=$CI_DEPLOY_LOGS" >> "$GITHUB_ENV"
+          {
+            echo "### docker compose --profile deploy ps --all"
+            docker compose --profile deploy ps --all
+            for svc in db migrate api worker web; do
+              echo
+              echo "### $svc (last 200 lines)"
+              docker compose --profile deploy logs --no-color --tail 200 "$svc"
+            done
+          } > "$CI_DEPLOY_LOGS" 2>&1 || true
+          cat "$CI_DEPLOY_LOGS"
+
+      # Fails the job if any generated or rotated secret appears in the captured logs; prints only the key name.
+      # On a leak the log file is deleted first so the failure-only artifact upload cannot publish it.
+      - name: Verify the logs contain no secret
+        if: always()
+        run: |
+          node --input-type=module -e "
+            import { existsSync, readFileSync, rmSync } from 'node:fs';
+            import { parseEnv, SECRET_KEYS } from './scripts/deploy-local.mjs';
+            const logs = readFileSync(process.env.CI_DEPLOY_LOGS, 'utf8');
+            const values = parseEnv(readFileSync('.env', 'utf8'));
+            const found = [];
+            for (const key of SECRET_KEYS) if (values[key] && logs.includes(values[key])) found.push(key);
+            const saved = 'frontend/enterprise-rag-web/e2e/.auth/deployed-admin.json';
+            if (existsSync(saved)) {
+              const pw = JSON.parse(readFileSync(saved, 'utf8')).password;
+              if (pw && logs.includes(pw)) found.push('rotated admin password');
+            }
+            if (found.length) { rmSync(process.env.CI_DEPLOY_LOGS, { force: true }); console.error('::error::Secret(s) found in container logs: ' + found.join(', ')); process.exit(1); }
+            console.log('No generated secret appears in the captured logs (' + SECRET_KEYS.length + ' values + rotated password checked).');
+          "
+
+      - name: Upload container state and logs (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-logs
+          path: ${{ runner.temp }}/deploy-logs.txt
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Clean up the stack
+        if: always()
+        run: node scripts/deploy-local.mjs reset --yes

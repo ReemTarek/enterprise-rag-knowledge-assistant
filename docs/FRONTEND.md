@@ -1,5 +1,7 @@
 # Frontend (Angular client)
 
+Setup, run and test commands for the whole repository are in the root [README](../README.md).
+
 ## Purpose
 `frontend/enterprise-rag-web` is the browser client of Enterprise RAG. Phase 2b delivers the shell and everything the
 Phase 2a API offers: sign-in, forced password change, knowledge bases with membership, admin user management, and
@@ -163,16 +165,16 @@ server with the same-origin proxy. Nothing is mocked for the main flows; test da
 
 1. `npm run e2e:stack` - `scripts/e2e-stack.mjs` (Node, no dependencies, Windows and Linux): if nothing listens on
    `127.0.0.1:1433` it runs `docker compose up -d sqlserver` (only in that case, when the repo-root `.env` is
-   missing, it creates one with a random `MSSQL_SA_PASSWORD` - delete it after `docker compose down -v`; if a SQL Server
+   missing, it creates one with a random `MSSQL_SA_PASSWORD` - delete it after `docker compose --profile dev down -v`; if a SQL Server
    already runs and neither `.env` nor `Database__ConnectionString` gives its credentials, the script stops and says how
    to provide them) and waits for `healthy`; runs
    `dotnet tool restore`, `dotnet restore` (API project) and `dotnet ef database update` (Release) against a dedicated
    database **`EnterpriseRagE2e`** (so your `EnterpriseRag` dev data is never touched); generates a JWT signing key and the E2E admin credentials;
    builds and starts the API (`dotnet run -c Release --no-launch-profile` in `src/EnterpriseRag.API`,
    `http://127.0.0.1:5180`, seed admin = the E2E admin); waits for `/health/ready` and prints `stack ready`. Ctrl+C stops
-   the API (the SQL container keeps running). Options: `--down` (also `docker compose down` on exit, volume kept),
-   `--fresh` (first `docker compose down -v`: **deletes the SQL data volume, including the dev database**, and new
-   credentials), `--ci` (no Docker; SQL must be reachable; `Database__ConnectionString` from the environment).
+   the API (the SQL container keeps running). Options: `--down` (also `docker compose --profile dev down` on exit, volume kept),
+   `--fresh` (first `docker compose --profile dev down -v`: **deletes the dev SQL data volume, including the dev
+   database**, and new credentials; the `deploy` profile stack and its volumes are not touched), `--ci` (no Docker; SQL must be reachable; `Database__ConnectionString` from the environment).
 2. `npm run e2e` - Playwright starts `npm start` itself (or reuses a running dev server locally), then runs every spec.
    One file: `npm run e2e -- e2e/smoke.spec.ts`; one test: `npm run e2e -- -g "AdminStorageState"`.
 
@@ -265,6 +267,33 @@ dependencies), install the .NET SDK from `global.json` inside it, export `E2E_SQ
 `Database__ConnectionString` for `host.docker.internal,1433` / `EnterpriseRagE2e` (SA password from `.env`), run
 `node scripts/e2e-stack.mjs --ci &` and `CI=true npm run e2e`.
 
+### Deployed-stack smoke test (project `deployed`)
+
+`e2e/deployed-smoke.spec.ts` runs against the Compose **deploy** stack (nginx `web` container -> API -> SQL Server,
+`docs/INFRASTRUCTURE.md` "Deployment") through its single published origin, with **production** settings (rate limits
+10 logins/min per client IP, lockout after 5 failures, strict CSP from nginx). It has its own config
+`playwright.deployed.config.ts` (project `deployed`, 1 worker, **no retries**, no `webServer`, no global setup;
+reports in `playwright-report-deployed/`, `test-results-deployed/`, both git-ignored; tracing is **off** because traces
+record the typed admin passwords - never upload these folders as CI artifacts) and is excluded from
+`npm run e2e` (`testIgnore` in `playwright.config.ts`).
+
+- Run: `node scripts/deploy-local.mjs up`, then `node scripts/deploy-local.mjs smoke` (from the repo root; reads
+  `.env`, passes `E2E_BASE_URL=http://localhost:${WEB_PORT}`, `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` =
+  `SEED_ADMIN_PASSWORD` without printing it, runs `npm run e2e:deployed`, propagates the exit code). Directly:
+  `npm run e2e:deployed` with those variables set (default URL `http://localhost:8080`).
+- Covers: anonymous `/` -> `/login` with CSP (parsed and compared directive by directive), `nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and no `securitypolicyviolation` events in any flow;
+  `/swagger`, `/swagger/index.html`, `/health`, `/health/foo` 404, `/health/live` and `/health/ready` 200, anonymous
+  `/api/me` 401; seeded-admin sign-in -> forced `/change-password` -> home; create a knowledge base through the UI,
+  see it in the list, sign out; a second browser context signs in with the new password and opens the knowledge base.
+- **It changes the seeded admin password, once per stack lifetime.** The generated password is kept only in the
+  Playwright process and in the git-ignored `e2e/.auth/deployed-admin.json` (bound to URL + email), never in `.env`
+  and never printed. Later runs sign in with it (no forced change); after `deploy-local.mjs reset --yes` it is rejected
+  once (401) and the seed flow runs again. If the file is lost after the change, set `E2E_ADMIN_NEW_PASSWORD` or reset
+  the stack. `E2E_ADMIN_NEW_PASSWORD` always wins over the saved file, so a stale override makes the run fail (unset it). Each run leaves one knowledge base (`0 Deployed smoke <n>`, newest sorts first).
+- **Login budget** (production limit 10/min): first run 3 (seed sign-in, password change, second-context sign-in),
+  later runs 2, first run after a reset 4. Three consecutive runs stay under the limit.
+
 ## Bundle and budget
 Phase 3 Task 1 (self-hosted fonts): initial 555.54 kB raw / 133.71 kB transfer (main 541.09 kB + styles 14.45 kB; before:
 549.16 / 132.74 kB with main 540.77 + styles 8.39); the extra 6 kB is the \`@font-face\` rules. No budget warning. Font files
@@ -340,7 +369,7 @@ Recommended header (this exact string is asserted by `e2e/csp.spec.ts`):
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self';
   img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 ```
-plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 
 **How the CSP is tested.** `e2e/csp.spec.ts` (tag `@prod`) runs only in the Playwright project `chromium-prod`, against the
 **production build**: Playwright runs `npm run build && node scripts/serve-dist.mjs` (static files, SPA fallback, `/api`
@@ -364,7 +393,7 @@ works on `http://localhost` in browsers (localhost is treated as a secure contex
 so pass it by hand (`-H "Cookie: refresh_token=..."`).
 
 ## Known limitations
-- The CSP header is not yet sent by any server (verified only by the \`@prod\` E2E spec; the web server sets it in Phase 11).
+- The CSP header is sent by the nginx `web` container of the Compose `deploy` stack (verified by the deployed smoke test), not by the Angular dev server; on the production build it is checked by the `@prod` E2E spec.
 - The Material Symbols font file is the full ligature set (325 kB), not a subset of the icons used (see "Fonts and icons").
 - `restoreSession` gives up after 5 s. If the refresh actually succeeded on the server after the client stopped
   waiting, the cookie was rotated but the browser may not have stored the new one (the request was cancelled); the

@@ -37,8 +37,12 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
 - **Rate limits** (fixed window per client IP, 429 + `Retry-After`): `POST /api/auth/login` and
   `POST /api/auth/password` 10/min, sharing one bucket (both are password oracles);
   `POST /api/auth/refresh` and `POST /api/auth/logout` 30/min. The partition key is the connection's remote IP. Behind
-  a reverse proxy this needs `ForwardedHeaders` with a trusted-proxy list - Phase 11. `X-Forwarded-For` is never
-  read directly. The limits are configuration-bound (`RateLimit:LoginPermitsPerMinute` = 10,
+  a reverse proxy the real client IP comes from the opt-in `ForwardedHeaders` section (`Enabled` = false by default,
+  `KnownNetworks` CIDRs, `KnownProxies` IPs, `ForwardLimit` = 1; enabling requires at least one valid entry or startup
+  fails). `UseForwardedHeaders` runs first and honors `X-Forwarded-For`/`-Proto` only when the immediate peer is trusted;
+  from any other peer the header is ignored (no spoofing). nginx REPLACES `X-Forwarded-For` with `$remote_addr`. The
+  Compose deploy profile sets `ForwardedHeaders__Enabled=true` and `__KnownNetworks__0..2` = `172.16.0.0/12`,
+  `10.0.0.0/8`, `192.168.0.0/16` (Docker private ranges). `X-Forwarded-For` is never read directly. The limits are configuration-bound (`RateLimit:LoginPermitsPerMinute` = 10,
   `RateLimit:RefreshPermitsPerMinute` = 30, validated 1-100000) only so that the E2E environment can raise them (its
   browsers, workers and helpers share one IP; `scripts/e2e-stack.mjs` sets 1000/3000). **Production must keep the
   defaults**; do not set these variables in a deployed environment.
@@ -106,6 +110,33 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   stale `If-Match` is a 412 even when the body changes nothing. Only a failed client precondition is a 412: losing a
   race on an endpoint without `If-Match` (e.g. two concurrent membership changes) is a 409.
 
+## Deployment hardening (Compose `deploy` profile)
+
+Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
+- Only `web` (nginx) publishes a port, on `127.0.0.1` by default (`BIND_ADDRESS`). `api`, `worker`, `migrate` and
+  `db` publish nothing; `db`, `migrate`, `api` and `worker` share an `internal` network without outside routes, and only
+  `web` + `api` share the `frontend` network. Swagger is off in Production and nginx answers 404 for `/swagger*` and every
+  `/health/*` other than `live`/`ready`.
+- **Why trusting the Docker private ranges for `ForwardedHeaders` is safe here:** `ForwardedHeaders__KnownNetworks__0..2`
+  = `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16` cover whatever subnet Docker assigns to the Compose networks. The
+  API is unpublished, so its only possible peers are containers of this project, and the only one that serves outside
+  clients is nginx, which REPLACES `X-Forwarded-For` with the address it received the connection from. A client
+  therefore cannot inject a forwarded address (verified in Task 1: 12 logins with 12 spoofed `X-Forwarded-For` values
+  hit 10x401 then 429). Publishing the API port, or putting another proxy in front of nginx without `real_ip`
+  handling, breaks this assumption (see INFRASTRUCTURE "Not covered").
+- Containers run as non-root (api/worker/migrate uid 1654, web 101, SQL Server `mssql` 10001), with `cap_drop: [ALL]`
+  (SQL Server keeps only `NET_BIND_SERVICE`, required to exec its binary), `no-new-privileges`, read-only root file
+  systems (all except SQL Server) with tmpfs for scratch paths, `pids_limit` and memory limits.
+- Secrets come only from the git-ignored `.env` (generated with a CSPRNG by `scripts/deploy-local.mjs`, never printed);
+  committed files contain variable references only; images contain no credentials; container logs were checked to
+  contain none of the generated values. Secrets are environment variables, so `docker inspect` shows them to anyone
+  with Docker access (equivalent to host root).
+- Placeholder secrets are refused: `scripts/deploy-local.mjs up` rejects `.env.example` values (`CHANGE_ME` or equal to
+  the example) for the SA password, JWT key and seed password, and the API's `JwtOptions` validation fails startup when
+  `Jwt:SigningKey` contains `CHANGE_ME` (a published key would allow token forgery), independent of how it is deployed.
+- Production rate limits and lockout apply (`RateLimit__*` is not set). No TLS/HSTS in this profile: a TLS proxy in front
+  is required before exposing it beyond loopback.
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments
@@ -120,8 +151,8 @@ Describes behaviour as implemented at the end of Phase 2a. See ADR 0004 for the 
   tokens stay valid until expiry (at most 15 minutes). (An admin reset blocks them immediately via must-change.)
 - M11: Serilog request logging records the request path including the query string, so user-directory search terms
   (`/api/users/directory?query=`) appear in logs. To be trimmed with the logging review (Phase 10/11).
-- The proxy-aware client IP for rate limiting is Phase 11; until then all clients behind one proxy share a bucket.
-  Requests with a null remote IP share an "unknown" bucket.
+- Without `ForwardedHeaders:Enabled`, all clients behind one proxy share one rate-limit bucket (the default, safe for
+  direct exposure). Requests with a null remote IP share an "unknown" bucket.
 - The per-request SQL check also runs on anonymous endpoints if a (stale) Bearer header is sent, and a database
   outage inside `OnTokenValidated` most likely yields 500 instead of 503.
 - 401 responses for credential failures (wrong login, failed refresh) do not carry `WWW-Authenticate` (they are not

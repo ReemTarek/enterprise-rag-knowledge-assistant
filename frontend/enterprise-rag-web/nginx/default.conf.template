@@ -1,0 +1,103 @@
+# Rendered at container start by the nginx image entrypoint (envsubst replaces ONLY ${API_UPSTREAM};
+# nginx's own $variables are left untouched). Same-origin: SPA + reverse proxy for /api and /health.
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    index index.html;
+    autoindex off;
+
+    # Docker embedded DNS (override NGINX_RESOLVER elsewhere). With a variable in proxy_pass nginx re-resolves the
+    # upstream name every 10 s instead of once at startup, so the API may start later or be recreated (new IP).
+    resolver ${NGINX_RESOLVER} valid=10s ipv6=off;
+    set $api_upstream ${API_UPSTREAM};   # proxy_pass with a variable and no URI forwards the original URI + query unchanged
+
+    client_max_body_size 27m;   # Storage:MaxFileSizeBytes + multipart overhead
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_proxied any;
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml;
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    # API (anything under /api/): no buffering so uploads/streams pass through.
+    location ^~ /api/ {
+        proxy_pass $api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;   # replace, never append: the client-supplied value is untrusted
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_pass_header Set-Cookie;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Only the two health probes are forwarded; any other /health/* is 404.
+    location = /health/live {
+        proxy_pass $api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;   # replace, never append: the client-supplied value is untrusted
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_pass_header Set-Cookie;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+    location = /health/ready {
+        proxy_pass $api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;   # replace, never append: the client-supplied value is untrusted
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_pass_header Set-Cookie;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+    location ^~ /health/ { return 404; }
+    location = /health { return 404; }
+
+    # The API has no Swagger in Production; make that explicit and never fall back to the SPA for it.
+    location ^~ /swagger { return 404; }
+
+    # Never cache the app shell or translation files (they are not content-hashed).
+    location = /index.html {
+        add_header Cache-Control "no-store";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+    location ^~ /assets/i18n/ {
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Content-hashed build output (Angular emits name-HASH8.ext): cache for a year.
+    location ~ "-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?)$" {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Other static files (favicon, images, third-party licenses...): names are not hashed, so revalidate daily.
+    location ~* \.(?:js|css|woff2?|svg|ico|png|map)$ {
+        add_header Cache-Control "public, max-age=86400";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # SPA fallback for client-side routes.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

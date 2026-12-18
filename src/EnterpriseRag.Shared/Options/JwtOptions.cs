@@ -33,5 +33,16 @@ public sealed class JwtOptions : IValidatableObject
             yield return new ValidationResult(
                 $"SigningKey is required and must be at least {MinSigningKeyBytes} bytes (UTF-8).", [nameof(SigningKey)]);
         }
+
+        // Defense in depth: the published .env.example placeholder is long enough to pass the length rule, and a key
+        // everyone knows lets anyone forge tokens.
+        if (SigningKey?.Contains(PlaceholderMarker, StringComparison.OrdinalIgnoreCase) == true)
+        {
+            yield return new ValidationResult(
+                $"SigningKey is a placeholder (contains '{PlaceholderMarker}'); generate a random key.", [nameof(SigningKey)]);
+        }
     }
+
+    /// <summary>Marker used by the placeholders in <c>.env.example</c>.</summary>
+    public const string PlaceholderMarker = "CHANGE_ME";
 }

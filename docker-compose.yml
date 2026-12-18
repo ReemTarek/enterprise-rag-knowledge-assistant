@@ -1,24 +1,217 @@
-# Local development environment. API image/service arrive in Phase 11.
-# Ollama runs natively on the host (not part of Compose).
+# Enterprise RAG - Docker Compose. Two profiles share this file and NEVER share containers, networks or volumes:
+#
+#   dev     SQL Server only, published on 127.0.0.1:1433 for the API/E2E running on the host.
+#           `docker compose up -d sqlserver` (naming the service activates its profile; unchanged command).
+#           Stop/reset: `docker compose --profile dev down` / `docker compose --profile dev down -v` (dev data only).
+#   deploy  The whole application on one machine: db (SQL Server, unpublished) -> migrate (one-shot) -> api + worker
+#           -> web (nginx: Angular app + same-origin proxy for /api and /health). Only `web` publishes a port.
+#           `node scripts/deploy-local.mjs up` (creates .env, builds, waits for health) or
+#           `docker compose --profile deploy up -d --build`. Reset: `docker compose --profile deploy down -v` (deploy data only).
+#
+# All values come from the git-ignored .env (see .env.example; `node scripts/deploy-local.mjs env` generates one).
+# This file contains no secret values. Ollama (future AI phases) runs on the host, not in Compose.
+# Details: docs/INFRASTRUCTURE.md "Deployment (Docker Compose, single machine)".
 name: enterprise-rag
 
+x-sqlserver: &sqlserver
+  image: mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04
+  environment:
+    ACCEPT_EULA: "Y"
+    MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (copy .env.example or run node scripts/deploy-local.mjs env)}
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 20s
+  restart: unless-stopped
+
+# Hardening shared by the application containers (verified: all images run as non-root with a read-only root fs).
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-dotnet-build-args: &dotnet-build-args
+  VERSION: ${APP_VERSION:-0.0.0-local}
+  REVISION: ${GIT_REVISION:-unknown}
+
+# Settings the API reads; every value is interpolated from .env. Only MSSQL_SA_PASSWORD uses `:?` (Compose fails fast):
+# Compose interpolates the WHOLE file for every command, so `:?` on deploy-only values would also break the dev flow
+# (`docker compose up -d sqlserver` with a .env holding just MSSQL_SA_PASSWORD). Missing/short JWT_SIGNING_KEY or a
+# missing SEED_ADMIN_PASSWORD (empty database) instead stop the API at startup with its own validation message, and
+# scripts/deploy-local.mjs validates .env before `up`.
+# RateLimit__* is deliberately NOT set: production defaults (login 10/min, refresh 30/min per client IP).
+x-api-env: &api-env
+  ASPNETCORE_ENVIRONMENT: Production
+  Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
+  Jwt__SigningKey: ${JWT_SIGNING_KEY:-}
+  Jwt__Issuer: ${JWT_ISSUER:-EnterpriseRag}
+  Jwt__Audience: ${JWT_AUDIENCE:-EnterpriseRag}
+  Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-admin@local.test}
+  Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-}
+  # The API is reachable only from inside the Compose networks (nothing publishes it), so the only peer that can send
+  # X-Forwarded-For is nginx (web), which REPLACES the header with the real client address. Docker assigns bridge
+  # networks from these private ranges; trusting them lets per-IP rate limits see the real client (docs/SECURITY.md).
+  ForwardedHeaders__Enabled: "true"
+  ForwardedHeaders__KnownNetworks__0: 172.16.0.0/12
+  ForwardedHeaders__KnownNetworks__1: 10.0.0.0/8
+  ForwardedHeaders__KnownNetworks__2: 192.168.0.0/16
+  # Phase 3 (documents) adds Storage__* here (Storage__Local__RootPath=/var/lib/enterprise-rag/documents); AI phases add
+  # Ai__Ollama__BaseUrl (http://host.docker.internal:11434). See .env.example.
+
 services:
+  # ---------------------------------------------------------------- dev profile
   sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04
-    environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (copy .env.example)}
+    <<: *sqlserver
+    profiles: [dev]
     ports:
       - "127.0.0.1:1433:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
-    healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
+
+  # ------------------------------------------------------------- deploy profile
+  db:
+    <<: *sqlserver
+    profiles: [deploy]
+    # No ports: only migrate/api (and later the worker) reach it over the internal `backend` network.
+    # SQL Server needs a writable root fs (it writes outside /var/opt/mssql), so no read_only here; it runs as the
+    # image's non-root `mssql` user (uid 10001). /opt/mssql/bin/sqlservr carries the file capability
+    # cap_net_bind_service=ep, and the kernel refuses to exec such a binary (EPERM) when that capability is not in the
+    # bounding set, so it is the one capability kept.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - db-data:/var/opt/mssql
+    networks: [backend]
+
+  migrate:
+    <<: *hardening
+    profiles: [deploy]
+    image: enterprise-rag-migrate:local
+    build:
+      context: .
+      dockerfile: deploy/migrate/Dockerfile
+      args: *dotnet-build-args
+    restart: "no"   # one-shot: applies pending EF Core migrations (idempotent) and exits 0
+    environment:
+      Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
+    tmpfs: [/tmp]
+    pids_limit: 256
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+
+  api:
+    <<: *hardening
+    profiles: [deploy]
+    image: enterprise-rag-api:local
+    build:
+      context: .
+      dockerfile: src/EnterpriseRag.API/Dockerfile
+      args: *dotnet-build-args
     restart: unless-stopped
+    environment: *api-env
+    tmpfs: [/tmp]
+    volumes:
+      - documents-data:/var/lib/enterprise-rag/documents
+    pids_limit: 512
+    mem_limit: 1g
+    # The image has no curl/wget: plain bash /dev/tcp sends `GET /health/ready` (200 only when the DB answers).
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r -t 5 status <&3 && [[ $$status == *' 200 '* ]]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 90s
+      start_interval: 3s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend, frontend]
+
+  worker:
+    <<: *hardening
+    profiles: [deploy]
+    image: enterprise-rag-worker:local
+    build:
+      context: .
+      dockerfile: src/EnterpriseRag.Worker/Dockerfile
+      args: *dotnet-build-args
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+    tmpfs: [/tmp]
+    volumes:
+      - documents-data:/var/lib/enterprise-rag/documents
+    pids_limit: 256
+    mem_limit: 512m
+    # No healthcheck yet: the worker has no job loop and no endpoint, and its only process is PID 1 (if it dies, the
+    # container exits and `restart: unless-stopped` restarts it), so a probe could only restate "the container runs".
+    # A real liveness signal (heartbeat file or endpoint) arrives with the document-processing loop.
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  web:
+    <<: *hardening
+    profiles: [deploy]
+    image: enterprise-rag-web:local
+    build:
+      context: frontend/enterprise-rag-web
+      args:
+        VERSION: ${APP_VERSION:-0.0.0-local}
+        REVISION: ${GIT_REVISION:-unknown}
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: ${API_UPSTREAM:-http://api:8080}
+    # nginx-unprivileged (uid 101) renders its config into conf.d at start and needs its cache dir: both tmpfs owned by 101.
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx:uid=101,gid=101
+      - /etc/nginx/conf.d:uid=101,gid=101
+    # The ONLY published port. Loopback by default; BIND_ADDRESS=0.0.0.0 exposes plain HTTP to the network (put a TLS
+    # proxy in front first, see docs/INFRASTRUCTURE.md).
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    pids_limit: 128
+    mem_limit: 256m
+    # Through nginx to the API and the DB (busybox wget exits non-zero on any non-2xx answer).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 30s
+      start_interval: 3s
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [frontend]
+
+networks:
+  # db, migrate, api, worker. Internal: no route to the outside world (a future AI-calling worker gets an egress network).
+  backend:
+    internal: true
+  # web and api only; web publishes the single host port.
+  frontend: {}
 
 volumes:
-  sqlserver-data:
+  sqlserver-data:     # dev profile database
+  db-data:            # deploy profile database
+  documents-data:     # deploy: uploaded documents (Phase 3), shared by api and worker, owned by uid 1654

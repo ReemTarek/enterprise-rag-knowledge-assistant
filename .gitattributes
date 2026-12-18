@@ -1,0 +1,6 @@
+# Keep container build inputs LF on every OS (CRLF breaks .dockerignore patterns and shell RUN lines).
+**/Dockerfile text eol=lf
+.dockerignore text eol=lf
+**/.dockerignore text eol=lf
+*.template text eol=lf
+frontend/enterprise-rag-web/nginx/*.conf text eol=lf
