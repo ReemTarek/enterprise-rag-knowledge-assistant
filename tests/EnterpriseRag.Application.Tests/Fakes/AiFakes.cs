@@ -1,0 +1,160 @@
+using System.Text;
+using EnterpriseRag.Application.Abstractions;
+
+namespace EnterpriseRag.Application.Tests.Fakes;
+
+/// <summary>
+/// Deterministic embedding stand-in: a hashed bag of words, L2-normalised, so the cosine of two vectors reflects how many
+/// words the texts share (no model needed). Different <see cref="EmbeddingPurpose"/> values embed identically.
+/// </summary>
+public sealed class FakeEmbeddingService(int dimensions = 1024, string model = "fake-embedding") : IEmbeddingService
+{
+    private int _callCount;
+    private int _textCount;
+
+    public string Model { get; } = model;
+
+    public int Dimensions { get; } = dimensions;
+
+    /// <summary>When set, every call throws it (after counting the call).</summary>
+    public Exception? FailWith { get; set; }
+
+    public int CallCount => Volatile.Read(ref _callCount);
+
+    /// <summary>Total texts embedded across all calls.</summary>
+    public int TextCount => Volatile.Read(ref _textCount);
+
+    public List<EmbeddingPurpose> Purposes { get; } = [];
+
+    public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> inputs, EmbeddingPurpose purpose, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _callCount);
+        lock (Purposes)
+        {
+            Purposes.Add(purpose);
+        }
+
+        if (FailWith is not null)
+        {
+            throw FailWith;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        Interlocked.Add(ref _textCount, inputs.Count);
+        return Task.FromResult<IReadOnlyList<float[]>>(inputs.Select(Embed).ToList());
+    }
+
+    public float[] Embed(string text)
+    {
+        var vector = new float[Dimensions];
+        foreach (var word in Words(text))
+        {
+            vector[(int)(Fnv1A(word) % (uint)Dimensions)] += 1f;
+        }
+
+        var norm = MathF.Sqrt(vector.Sum(x => x * x));
+        if (norm > 0f)
+        {
+            for (var i = 0; i < vector.Length; i++)
+            {
+                vector[i] /= norm;
+            }
+        }
+
+        return vector;
+    }
+
+    public static float Cosine(float[] a, float[] b)
+    {
+        var dot = 0f;
+        for (var i = 0; i < a.Length; i++)
+        {
+            dot += a[i] * b[i];
+        }
+
+        return dot; // vectors are already unit length
+    }
+
+    private static IEnumerable<string> Words(string text)
+    {
+        var word = new StringBuilder();
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                word.Append(char.ToLowerInvariant(ch));
+            }
+            else if (word.Length > 0)
+            {
+                yield return word.ToString();
+                word.Clear();
+            }
+        }
+
+        if (word.Length > 0)
+        {
+            yield return word.ToString();
+        }
+    }
+
+    private static uint Fnv1A(string text)
+    {
+        var hash = 2166136261u;
+        foreach (var ch in text)
+        {
+            hash = (hash ^ ch) * 16777619u;
+        }
+
+        return hash;
+    }
+}
+
+/// <summary>
+/// Scripted chat model: replies are taken from a queue, or computed by <see cref="Handler"/> when set. Every request is
+/// recorded so tests can assert what reached the model (and that nothing did when it must not be called).
+/// </summary>
+public sealed class ScriptedChatService : IChatCompletionService
+{
+    private readonly Queue<string> _replies = new();
+    private int _callCount;
+
+    public Func<ChatCompletionRequest, string>? Handler { get; set; }
+
+    public Exception? FailWith { get; set; }
+
+    public int CallCount => Volatile.Read(ref _callCount);
+
+    public List<ChatCompletionRequest> Requests { get; } = [];
+
+    public ScriptedChatService Enqueue(params string[] replies)
+    {
+        foreach (var reply in replies)
+        {
+            _replies.Enqueue(reply);
+        }
+
+        return this;
+    }
+
+    public Task<ChatCompletionResult> CompleteAsync(ChatCompletionRequest request, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _callCount);
+        lock (Requests)
+        {
+            Requests.Add(request);
+        }
+
+        if (FailWith is not null)
+        {
+            throw FailWith;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var text = Handler is not null
+            ? Handler(request)
+            : _replies.Count > 0
+                ? _replies.Dequeue()
+                : throw new InvalidOperationException("ScriptedChatService has no scripted reply left.");
+        return Task.FromResult(new ChatCompletionResult(text));
+    }
+}

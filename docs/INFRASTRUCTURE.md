@@ -146,6 +146,17 @@ Ollama runs natively on Windows, outside Compose (unchanged). The API on the hos
 `http://localhost:11434`. A container that needs host Ollama must use
 `http://host.docker.internal:11434`.
 
+Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
+download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
+(`bge-m3`), `EmbeddingDimensions` (1024), `TimeoutSeconds` (180, per attempt), `MaxConcurrentChats` (2), `QueueWaitSeconds`
+(60), `NumCtx` (8192), `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
+`search_query: ` / `search_document: `). The adapters retry connection errors and 5xx (and embedding timeouts, not chat timeouts) three times (200 ms x 2^n),
+never log or return request or response text, and `OllamaHealthCheck` (tag `dependencies`, not `ready`) reports a missing
+host or model without affecting `/health/ready`. On an 8 GB GPU the two models do not stay loaded together, so the first
+chat after an embedding (or the reverse) pays a model load of roughly 10 to 14 s (measured, see the ADR). Tests that need
+Ollama (`OllamaLiveTests`) are skipped with a visible reason when Ollama or a model is missing (CI has none); point them at
+another host with `Ai__Ollama__BaseUrl`.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/ci.yml` runs on every push and pull request with `contents: read`

@@ -1,0 +1,150 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using EnterpriseRag.Application.Common;
+using EnterpriseRag.Shared.Options;
+using Microsoft.Extensions.Logging;
+
+namespace EnterpriseRag.Infrastructure.Ai;
+
+/// <summary>
+/// The one place that talks HTTP to Ollama: JSON in and out, a per-attempt timeout (<see cref="OllamaOptions.TimeoutSeconds"/>),
+/// bounded retries of transient failures (connection refused, timeout, 5xx/429/408; 3 attempts, 200 ms x 2^n backoff) and
+/// error mapping. It never logs or throws request or response bodies: only status codes, attempt numbers and codes.
+/// </summary>
+public sealed class OllamaHttpClient(
+    HttpClient http,
+    OllamaOptions options,
+    ILogger<OllamaHttpClient> logger,
+    Func<TimeSpan, CancellationToken, Task>? delay = null)
+{
+    public const int MaxAttempts = 3;
+    private static readonly TimeSpan BaseBackoff = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan TagsTimeout = TimeSpan.FromSeconds(5);
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    /// <param name="unavailableCode">Code of the <see cref="DependencyUnavailableException"/> for connection, 5xx and 404 failures.</param>
+    /// <param name="retryTimeouts">Whether a timed-out attempt is retried (embeddings yes; a long chat call no).</param>
+    /// <exception cref="DependencyUnavailableException">Unreachable, timed out, failing or the model is missing.</exception>
+    /// <exception cref="InvalidOperationException">The request was rejected (4xx) or the response is unusable.</exception>
+    public async Task<TResponse> PostAsync<TRequest, TResponse>(
+        string path, TRequest body, string unavailableCode, bool retryTimeouts, CancellationToken ct)
+        where TResponse : class
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(body, Json);
+        for (var attempt = 1; ; attempt++)
+        {
+            string reason;
+            Exception? inner = null;
+            var timedOut = false;
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+                using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(payload) };
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                using var response = await http.SendAsync(request, cts.Token);
+                var status = (int)response.StatusCode;
+                if (response.IsSuccessStatusCode)
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+                    try
+                    {
+                        return await JsonSerializer.DeserializeAsync<TResponse>(stream, Json, cts.Token)
+                            ?? throw new InvalidOperationException("ai_response_invalid");
+                    }
+                    catch (JsonException)
+                    {
+                        throw new InvalidOperationException("ai_response_invalid");
+                    }
+                }
+
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    // Ollama answers 404 when the model is not pulled: a deployment problem, not a client error.
+                    logger.LogWarning("Ollama reported a missing model or endpoint (HTTP 404)");
+                    throw new DependencyUnavailableException(unavailableCode);
+                }
+
+                if (status is < 500 and not 429 and not 408)
+                {
+                    logger.LogWarning("Ollama rejected the request (HTTP {Status})", status);
+                    throw new InvalidOperationException("ai_request_rejected");
+                }
+
+                reason = "http_" + status;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                timedOut = true;
+                reason = "timeout";
+            }
+            catch (HttpRequestException ex)
+            {
+                reason = "connection";
+                inner = ex;
+            }
+
+            var retry = attempt < MaxAttempts && (!timedOut || retryTimeouts);
+            logger.LogWarning("Ollama call failed ({Reason}), attempt {Attempt} of {MaxAttempts}{Retry}", reason, attempt, MaxAttempts, retry ? ", retrying" : string.Empty);
+            if (!retry)
+            {
+                throw new DependencyUnavailableException(timedOut ? FailureReasonCodes.Timeout : unavailableCode, inner);
+            }
+
+            await _delay(BaseBackoff * Math.Pow(2, attempt - 1), ct);
+        }
+    }
+
+    /// <summary>Names of the models the host has pulled (<c>GET /api/tags</c>), one short attempt.</summary>
+    public async Task<IReadOnlyList<string>> GetModelNamesAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TagsTimeout);
+        using var response = await http.GetAsync("api/tags", cts.Token);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        var tags = await JsonSerializer.DeserializeAsync<OllamaTagsResponse>(stream, Json, cts.Token);
+        return tags?.Models?.Select(m => m.Name).Where(n => !string.IsNullOrEmpty(n)).ToList() ?? [];
+    }
+}
+
+internal sealed record OllamaEmbedRequest(
+    [property: JsonPropertyName("model")] string Model,
+    [property: JsonPropertyName("input")] IReadOnlyList<string> Input);
+
+internal sealed record OllamaEmbedResponse([property: JsonPropertyName("embeddings")] float[][]? Embeddings);
+
+internal sealed record OllamaChatMessage(
+    [property: JsonPropertyName("role")] string Role,
+    [property: JsonPropertyName("content")] string Content);
+
+internal sealed record OllamaChatOptions(
+    [property: JsonPropertyName("num_ctx")] int NumCtx,
+    [property: JsonPropertyName("num_predict")] int? NumPredict);
+
+internal sealed record OllamaChatRequest(
+    [property: JsonPropertyName("model")] string Model,
+    [property: JsonPropertyName("messages")] IReadOnlyList<OllamaChatMessage> Messages,
+    [property: JsonPropertyName("stream")] bool Stream,
+    [property: JsonPropertyName("think")] bool Think,
+    [property: JsonPropertyName("options")] OllamaChatOptions Options);
+
+internal sealed record OllamaChatResponse([property: JsonPropertyName("message")] OllamaChatMessage? Message);
+
+internal sealed record OllamaTagsResponse([property: JsonPropertyName("models")] List<OllamaTagModel>? Models);
+
+internal sealed record OllamaTagModel([property: JsonPropertyName("name")] string Name);

@@ -1,0 +1,38 @@
+using EnterpriseRag.Application.Abstractions;
+using EnterpriseRag.Shared.Options;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace EnterpriseRag.Infrastructure.Ai;
+
+public static class AiRegistration
+{
+    /// <summary>
+    /// Registers the Ollama embedding and chat adapters (singletons, one pooled <see cref="HttpClient"/>) and the
+    /// <c>dependencies</c>-tagged health check. Options come from the <c>Ai</c> section. Called by the API and Worker hosts.
+    /// </summary>
+    public static IServiceCollection AddOllamaAi(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddValidatedOptions<AiOptions>(configuration, "Ai");
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<AiOptions>>().Value.Ollama);
+        services.AddSingleton(sp =>
+        {
+            var ollama = sp.GetRequiredService<OllamaOptions>();
+            // Per-attempt timeouts are applied by OllamaHttpClient so a timeout can be told apart from a caller cancel.
+            var http = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+            {
+                BaseAddress = new Uri(ollama.BaseUrl.TrimEnd('/') + "/"),
+                Timeout = Timeout.InfiniteTimeSpan,
+            };
+            return new OllamaHttpClient(http, ollama, sp.GetRequiredService<ILogger<OllamaHttpClient>>());
+        });
+        services.AddSingleton<IEmbeddingService, OllamaEmbeddingService>();
+        services.AddSingleton<IChatCompletionService, OllamaChatCompletionService>();
+        services.AddSingleton<OllamaHealthCheck>();
+        services.AddHealthChecks().AddCheck<OllamaHealthCheck>("ollama", HealthStatus.Unhealthy, ["dependencies"]);
+        return services;
+    }
+}

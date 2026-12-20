@@ -21,4 +21,8 @@
     <ProjectReference Include="..\..\src\EnterpriseRag.API\EnterpriseRag.API.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\AiFakes.cs" Link="Fakes\AiFakes.cs" />
+  </ItemGroup>
+
 </Project>

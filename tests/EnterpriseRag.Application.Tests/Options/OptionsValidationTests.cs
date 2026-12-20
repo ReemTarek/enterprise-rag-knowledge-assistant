@@ -109,7 +109,13 @@ public class OptionsValidationTests
         var o = new OllamaOptions();
         Assert.Equal("http://localhost:11434", o.BaseUrl);
         Assert.Equal("qwen3:8b", o.ChatModel);
-        Assert.Equal("nomic-embed-text", o.EmbeddingModel);
+        Assert.Equal("bge-m3", o.EmbeddingModel);
+        Assert.Equal(2, o.MaxConcurrentChats);
+        Assert.Equal(60, o.QueueWaitSeconds);
+        Assert.Equal(8192, o.NumCtx);
+        Assert.Equal(16, o.EmbeddingBatchSize);
+        Assert.Equal(string.Empty, o.QueryPrefix);
+        Assert.Equal(string.Empty, o.DocumentPrefix);
         Assert.Equal(180, o.TimeoutSeconds);
         Assert.Equal(0, o.EmbeddingDimensions);
         var r = new RagOptions();
