@@ -32,13 +32,53 @@ public sealed class OllamaChatCompletionServiceTests
         Assert.Equal("qwen3:8b", json.GetProperty("model").GetString());
         Assert.False(json.GetProperty("stream").GetBoolean());
         Assert.False(json.GetProperty("think").GetBoolean());
-        Assert.Equal(8192, json.GetProperty("options").GetProperty("num_ctx").GetInt32());
+        Assert.Equal(6144, json.GetProperty("options").GetProperty("num_ctx").GetInt32());
         Assert.False(json.GetProperty("options").TryGetProperty("num_predict", out _));
         var messages = json.GetProperty("messages");
         Assert.Equal("system", messages[0].GetProperty("role").GetString());
         Assert.Equal("user", messages[1].GetProperty("role").GetString());
         Assert.Equal("question", messages[1].GetProperty("content").GetString());
         Assert.Equal("Hello", result.Text);
+    }
+
+    [Fact]
+    public async Task Chat_SendsKeepAliveFromConfiguration()
+    {
+        var handler = new StubHandler(_ => Reply("ok"));
+        await Service(handler).CompleteAsync(Request(), CancellationToken.None);
+        var custom = Service(handler, OllamaTest.Options(o => o.KeepAlive = "1h"));
+        await custom.CompleteAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(["30m", "1h"], handler.Requests.OrderBy(r => r.Number).Select(r => r.Json.GetProperty("keep_alive").GetString()));
+    }
+
+    [Fact]
+    public async Task Chat_EveryCall_SendsIdenticalLoadOptions()
+    {
+        // A different num_ctx or keep_alive between calls makes Ollama reload the model (measured: 11-15 s per call).
+        var handler = new StubHandler(_ => Reply("ok"));
+        var service = Service(handler);
+
+        await service.CompleteAsync(Request("first"), CancellationToken.None);
+        await service.CompleteAsync(Request("second") with { MaxOutputTokens = 128 }, CancellationToken.None);
+        await service.CompleteAsync(Request("a much longer third question " + new string('x', 5000)), CancellationToken.None);
+
+        var calls = handler.Requests.OrderBy(r => r.Number).Select(r => r.Json).ToList();
+        Assert.Equal(3, calls.Count);
+        Assert.All(calls, j => Assert.Equal(6144, j.GetProperty("options").GetProperty("num_ctx").GetInt32()));
+        Assert.All(calls, j => Assert.Equal("30m", j.GetProperty("keep_alive").GetString()));
+        Assert.All(calls, j => Assert.Equal("qwen3:8b", j.GetProperty("model").GetString()));
+    }
+
+    [Fact]
+    public async Task Chat_IOException_IsTransientAndRetried()
+    {
+        var handler = new StubHandler((Func<StubRequest, HttpResponseMessage>)(_ => throw new IOException("connection reset")));
+
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(() => Service(handler).CompleteAsync(Request(), CancellationToken.None));
+
+        Assert.Equal("chat_unavailable", ex.Code);
+        Assert.Equal(3, handler.Calls);
     }
 
     [Fact]
@@ -68,6 +108,8 @@ public sealed class OllamaChatCompletionServiceTests
     [InlineData("<think>a</think>One<think>b</think> two", "One two")]
     [InlineData("<think>never closed", "")]
     [InlineData("Answer<think>never closed", "Answer")]
+    [InlineData("<think>فكرة</think>مرحبا بالعالم", "مرحبا بالعالم")]
+    [InlineData("<think>تفكير\nطويل</think>\n\nالإجابة: ٤٢", "الإجابة: ٤٢")]
     [InlineData("plain answer", "plain answer")]
     [InlineData("", "")]
     public void ThinkBlockStripper_RemovesClosedUnclosedAndMultipleBlocks(string input, string expected)

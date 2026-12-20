@@ -14,6 +14,10 @@ public sealed class OllamaEmbeddingService(OllamaHttpClient client, OllamaOption
     public async Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> inputs, EmbeddingPurpose purpose, CancellationToken ct)
     {
         var prefix = purpose == EmbeddingPurpose.Query ? options.QueryPrefix : options.DocumentPrefix;
+        var isQuery = purpose == EmbeddingPurpose.Query;
+        // An interactive question fails fast (short timeout, at most QueryMaxRetries retries); ingestion keeps the patient settings.
+        TimeSpan? timeout = isQuery ? TimeSpan.FromSeconds(options.QueryTimeoutSeconds) : null;
+        var attempts = isQuery ? 1 + options.QueryMaxRetries : OllamaHttpClient.MaxAttempts;
         var vectors = new List<float[]>(inputs.Count);
         for (var offset = 0; offset < inputs.Count; offset += options.EmbeddingBatchSize)
         {
@@ -26,10 +30,12 @@ public sealed class OllamaEmbeddingService(OllamaHttpClient client, OllamaOption
 
             var response = await client.PostAsync<OllamaEmbedRequest, OllamaEmbedResponse>(
                 "api/embed",
-                new OllamaEmbedRequest(options.EmbeddingModel, batch),
+                new OllamaEmbedRequest(options.EmbeddingModel, batch, options.KeepAlive),
                 FailureReasonCodes.EmbeddingUnavailable,
                 retryTimeouts: true,
-                ct);
+                ct,
+                timeout,
+                attempts);
 
             if (response.Embeddings is null || response.Embeddings.Length != count)
             {

@@ -39,9 +39,35 @@ public sealed class OllamaOptions : IValidatableObject
     /// <summary>Text put in front of document texts (<c>nomic-embed-text</c> needs <c>search_document: </c>; <c>bge-m3</c> none).</summary>
     public string DocumentPrefix { get; set; } = string.Empty;
 
-    /// <summary>Context window requested per chat call (<c>options.num_ctx</c>).</summary>
+    /// <summary>Largest <see cref="NumCtx"/> measured to keep the embedding and chat model resident together on an 8 GB GPU.</summary>
+    public const int MaxNumCtxForEightGbGpu = 6144;
+
+    /// <summary>
+    /// Context window requested per chat call (<c>options.num_ctx</c>), sent identically on every chat call. Measured on an
+    /// RTX 5050 (8 GB): 4096 and 6144 keep <c>bge-m3</c> and <c>qwen3:8b</c> resident together; 8192 makes them evict each
+    /// other on every call (11-15 s). Larger values are allowed but logged as a warning at startup (see ADR 0002).
+    /// </summary>
     [Range(512, 131072)]
-    public int NumCtx { get; set; } = 8192;
+    public int NumCtx { get; set; } = MaxNumCtxForEightGbGpu;
+
+    /// <summary>True when <see cref="NumCtx"/> exceeds the value measured to be safe on an 8 GB GPU (a warning, not an error).</summary>
+    public bool NumCtxMayEvictModelsOnSmallGpu => NumCtx > MaxNumCtxForEightGbGpu;
+
+    /// <summary>
+    /// <c>keep_alive</c> sent in every embed and chat request body: how long Ollama keeps the model loaded after a call
+    /// (a duration such as <c>30m</c> or <c>1h30m</c>, <c>-1</c> forever, <c>0</c> unload at once).
+    /// </summary>
+    [Required(AllowEmptyStrings = false)]
+    [RegularExpression(@"^(-?\d+|(\d+(\.\d+)?(ms|s|m|h))+)$", ErrorMessage = "KeepAlive must be a duration such as 30m or 1h30m, or a number of seconds.")]
+    public string KeepAlive { get; set; } = "30m";
+
+    /// <summary>Per-attempt timeout of a query embedding (an interactive question), much shorter than <see cref="TimeoutSeconds"/>.</summary>
+    [Range(1, 600)]
+    public int QueryTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Retries after the first failed query-embedding attempt (document embeddings keep 3 attempts).</summary>
+    [Range(0, 3)]
+    public int QueryMaxRetries { get; set; } = 1;
 
     /// <summary>Inputs per <c>/api/embed</c> call.</summary>
     [Range(1, 256)]

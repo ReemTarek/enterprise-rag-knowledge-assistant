@@ -34,10 +34,13 @@ public sealed class OllamaHttpClient(
 
     /// <param name="unavailableCode">Code of the <see cref="DependencyUnavailableException"/> for connection, 5xx and 404 failures.</param>
     /// <param name="retryTimeouts">Whether a timed-out attempt is retried (embeddings yes; a long chat call no).</param>
+    /// <param name="attemptTimeout">Per-attempt timeout; defaults to <see cref="OllamaOptions.TimeoutSeconds"/>.</param>
+    /// <param name="maxAttempts">Total attempts (1 = no retry); defaults to <see cref="MaxAttempts"/>.</param>
     /// <exception cref="DependencyUnavailableException">Unreachable, timed out, failing or the model is missing.</exception>
     /// <exception cref="InvalidOperationException">The request was rejected (4xx) or the response is unusable.</exception>
     public async Task<TResponse> PostAsync<TRequest, TResponse>(
-        string path, TRequest body, string unavailableCode, bool retryTimeouts, CancellationToken ct)
+        string path, TRequest body, string unavailableCode, bool retryTimeouts, CancellationToken ct,
+        TimeSpan? attemptTimeout = null, int maxAttempts = MaxAttempts)
         where TResponse : class
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(body, Json);
@@ -49,7 +52,7 @@ public sealed class OllamaHttpClient(
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+                cts.CancelAfter(attemptTimeout ?? TimeSpan.FromSeconds(options.TimeoutSeconds));
                 using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(payload) };
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using var response = await http.SendAsync(request, cts.Token);
@@ -97,9 +100,15 @@ public sealed class OllamaHttpClient(
                 reason = "connection";
                 inner = ex;
             }
+            catch (IOException ex)
+            {
+                // A connection reset or broken stream while sending or reading: transient, like a refused connection.
+                reason = "connection";
+                inner = ex;
+            }
 
-            var retry = attempt < MaxAttempts && (!timedOut || retryTimeouts);
-            logger.LogWarning("Ollama call failed ({Reason}), attempt {Attempt} of {MaxAttempts}{Retry}", reason, attempt, MaxAttempts, retry ? ", retrying" : string.Empty);
+            var retry = attempt < maxAttempts && (!timedOut || retryTimeouts);
+            logger.LogWarning("Ollama call failed ({Reason}), attempt {Attempt} of {MaxAttempts}{Retry}", reason, attempt, maxAttempts, retry ? ", retrying" : string.Empty);
             if (!retry)
             {
                 throw new DependencyUnavailableException(timedOut ? FailureReasonCodes.Timeout : unavailableCode, inner);
@@ -124,7 +133,8 @@ public sealed class OllamaHttpClient(
 
 internal sealed record OllamaEmbedRequest(
     [property: JsonPropertyName("model")] string Model,
-    [property: JsonPropertyName("input")] IReadOnlyList<string> Input);
+    [property: JsonPropertyName("input")] IReadOnlyList<string> Input,
+    [property: JsonPropertyName("keep_alive")] string KeepAlive);
 
 internal sealed record OllamaEmbedResponse([property: JsonPropertyName("embeddings")] float[][]? Embeddings);
 
@@ -141,7 +151,8 @@ internal sealed record OllamaChatRequest(
     [property: JsonPropertyName("messages")] IReadOnlyList<OllamaChatMessage> Messages,
     [property: JsonPropertyName("stream")] bool Stream,
     [property: JsonPropertyName("think")] bool Think,
-    [property: JsonPropertyName("options")] OllamaChatOptions Options);
+    [property: JsonPropertyName("options")] OllamaChatOptions Options,
+    [property: JsonPropertyName("keep_alive")] string KeepAlive);
 
 internal sealed record OllamaChatResponse([property: JsonPropertyName("message")] OllamaChatMessage? Message);
 

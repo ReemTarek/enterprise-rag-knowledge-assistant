@@ -161,6 +161,87 @@ public sealed class OllamaEmbeddingServiceTests
     }
 
     [Fact]
+    public async Task Embed_SendsKeepAliveFromConfiguration()
+    {
+        var handler = new StubHandler(EchoVectors);
+        var service = Service(handler, OllamaTest.Options(o => o.KeepAlive = "45m"));
+
+        await service.EmbedAsync(["a"], EmbeddingPurpose.Document, CancellationToken.None);
+        await service.EmbedAsync(["a"], EmbeddingPurpose.Query, CancellationToken.None);
+
+        Assert.Equal(2, handler.Calls);
+        Assert.All(handler.Requests, r => Assert.Equal("45m", r.Json.GetProperty("keep_alive").GetString()));
+    }
+
+    [Fact]
+    public async Task Embed_IOException_IsTransientAndRetriedThreeTimes()
+    {
+        var handler = new StubHandler((Func<StubRequest, HttpResponseMessage>)(_ => throw new IOException("connection reset")));
+
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(
+            () => Service(handler).EmbedAsync(["a"], EmbeddingPurpose.Document, CancellationToken.None));
+
+        Assert.Equal("embedding_unavailable", ex.Code);
+        Assert.Equal(3, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Embed_QueryFailure_IsRetriedAtMostOnce()
+    {
+        var handler = new StubHandler(_ => OllamaTest.Json(503, "{}"));
+
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(
+            () => Service(handler).EmbedAsync(["q"], EmbeddingPurpose.Query, CancellationToken.None));
+
+        Assert.Equal("embedding_unavailable", ex.Code);
+        Assert.Equal(2, handler.Calls); // first attempt + one retry
+    }
+
+    [Fact]
+    public async Task Embed_QueryMaxRetriesZero_MeansASingleAttempt()
+    {
+        var handler = new StubHandler(_ => OllamaTest.Json(503, "{}"));
+        var service = Service(handler, OllamaTest.Options(o => o.QueryMaxRetries = 0));
+
+        await Assert.ThrowsAsync<DependencyUnavailableException>(
+            () => service.EmbedAsync(["q"], EmbeddingPurpose.Query, CancellationToken.None));
+
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Embed_QueryTimeout_UsesItsOwnShortTimeout_AndDocumentKeepsTheLongOne()
+    {
+        // The handler hangs until the per-attempt token fires; the query path must give up after QueryTimeoutSeconds
+        // (1 s here) although TimeoutSeconds is 30. The document path must still be waiting when the caller cancels.
+        var options = OllamaTest.Options(o =>
+        {
+            o.QueryTimeoutSeconds = 1;
+            o.QueryMaxRetries = 0;
+            o.TimeoutSeconds = 30;
+        });
+        var hang = new StubHandler(async r =>
+        {
+            await Task.Delay(Timeout.Infinite, r.CancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var service = Service(hang, options);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(
+            () => service.EmbedAsync(["q"], EmbeddingPurpose.Query, CancellationToken.None));
+        watch.Stop();
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(800), TimeSpan.FromSeconds(10));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2500));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.EmbedAsync(["d"], EmbeddingPurpose.Document, cts.Token)); // cancelled by the caller, not by a 1 s timeout
+        Assert.Equal(2, hang.Calls);
+    }
+
+    [Fact]
     public async Task Embed_400_IsNotRetried()
     {
         var handler = new StubHandler(_ => OllamaTest.Json(400, "{\"error\":\"bad\"}"));

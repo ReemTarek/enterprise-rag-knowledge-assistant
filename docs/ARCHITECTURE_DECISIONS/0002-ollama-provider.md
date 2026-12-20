@@ -9,23 +9,31 @@ Documents and questions are Arabic, English and German, so the original `nomic-e
 ## Decision
 Use Ollama running natively on the host (`http://localhost:11434`; `host.docker.internal:11434` from containers), behind `IChatCompletionService` and `IEmbeddingService` (adapters over plain `HttpClient`, no client package).
 - **Embedding model: `bge-m3`**, 1024 dimensions, cosine. Licence MIT (`ollama show bge-m3 --license` prints the MIT text; 566.7 M parameters, 8192-token context, F16). `nomic-embed-text` (768 dims, 2048-token context) stays a configurable alternative via `QueryPrefix`/`DocumentPrefix`.
-- **Chat model: `qwen3:8b`**, requested with `think:false` and `num_ctx` 8192; any `<think>` block is still stripped from the reply.
+- **Chat model: `qwen3:8b`**, requested with `think:false`, `num_ctx` 6144 (the largest value measured to keep both models resident on an 8 GB GPU, see below) and `keep_alive` 30m on every call; any `<think>` block is still stripped from the reply.
 - Model names and dimensions come only from configuration (`Ai:Ollama:*`), never from code.
 
 ## Measurements (this machine, 2026-12-20)
-Hardware: NVIDIA GeForce RTX 5050 Laptop GPU, 8151 MiB VRAM; Ollama 0.40.24, default settings (no `OLLAMA_MAX_LOADED_MODELS` set); both models 100% GPU.
+Figures marked "(Task 2 session)" below were measured earlier today in one session and were not re-measured (models were already resident); they are single observations, not averages. Hardware: NVIDIA GeForce RTX 5050 Laptop GPU, 8151 MiB VRAM; Ollama 0.40.24, default settings (no `OLLAMA_MAX_LOADED_MODELS` set); both models 100% GPU.
 
 | Measure | Result |
 | --- | --- |
 | Availability | `bge-m3:latest` (1.2 GB on disk), `qwen3:8b` (5.2 GB), `nomic-embed-text` (274 MB) pulled and served |
 | Dimension | `/api/embed` returns 1024 floats per input (asserted by `Bge_M3_Returns1024Dimensions`) |
-| bge-m3 cold start | first embed 7.7 s total, of which model load 5.2 s |
-| bge-m3 warm latency | one short query 17-53 ms (5 runs: 53, 26, 23, 26, 17); a batch of 16 passages of about 370 words each 662 ms |
-| bge-m3 VRAM | 724 MiB used on the GPU (`ollama ps`: 664 MB, context 4096) from a 0 MiB baseline |
-| qwen3:8b VRAM | `num_ctx` 8192: 6.2 GB in `ollama ps`, 6032 MiB used; `num_ctx` 4096: 5.6 GB, 5452 MiB |
-| qwen3:8b latency | cold chat 14.2 s (load 13.0 s); warm "say pong" 166 ms |
+| bge-m3 cold start (Task 2 session) | first embed 7.7 s total, of which model load 5.2 s |
+| bge-m3 warm latency (Task 2 session; the controlled run above and the re-check give 0.03-0.10 s) | one short query 17-53 ms (5 runs: 53, 26, 23, 26, 17); a batch of 16 passages of about 370 words each 662 ms |
+| bge-m3 VRAM (Task 2 session) | 724 MiB used on the GPU (`ollama ps`: 664 MB, context 4096) from a 0 MiB baseline |
+| qwen3:8b VRAM | `ollama ps` SIZE by `num_ctx`: 4096 5.58 GB, 6144 5.88 GB, 8192 6.2 GB (earlier single measurements: 8192 6032 MiB used, 4096 5452 MiB used) |
+| qwen3:8b latency (Task 2 session; the controlled run gives cold about 15-17 s, warm 0.4-0.7 s for "say pong" in the re-check) | cold chat 14.2 s (load 13.0 s); warm "say pong" 166 ms |
 
-**The two models do not stay resident together on this 8 GB GPU.** Loading `qwen3:8b` (even at `num_ctx` 4096) unloaded `bge-m3`, and the next embed unloaded `qwen3:8b`: every swap cost a full model load (bge-m3 10.5 s, qwen3 12.7-13.9 s). The earlier estimate that both fit (0.66 GB + 5.58 GB) holds on paper but Ollama's scheduler did not keep both loaded here. Consequences: ingestion (embeds only) is unaffected; an answer request that follows a chat call pays about 10 s for the query embedding and about 13 s for the next chat load; the chat adapter's 180 s timeout and the bounded queue absorb this, but the answer endpoint latency budget (Task 9) must account for it. Setting `OLLAMA_MAX_LOADED_MODELS=2` was not tried (it would restart the user's Ollama service) and may not help if the scheduler is memory-driven.
+**Residency depends on the chat `num_ctx`, not on the two models as such.** Controlled experiment (owner's RTX 5050 Laptop 8 GB, Ollama 0.40.24, 2026-12-20; same `num_ctx` on every call; call order embed, chat, embed, chat, embed; bge-m3 0.66 GB, qwen3:8b 5.58 GB at 4096 and 5.88 GB at 6144):
+
+| Chat `num_ctx` | Residency | Warm calls | Cold first calls |
+| --- | --- | --- | --- |
+| 4096 | both models stay resident | 0.04-0.10 s each | embed about 5 s, chat about 15-17 s |
+| 6144 | both models stay resident | 0.04-0.10 s each | embed about 5 s, chat about 15-17 s |
+| 8192 | they evict each other on every call | 11-15 s each | (every call is a cold load) |
+
+The earlier observation that both models were resident together at `num_ctx` 4096 was correct; the eviction appears with 8192 (the likely cause, not separately verified, is the larger KV cache not fitting next to bge-m3 in 8 GB). The first Task 2 note that the models "do not stay resident together" is superseded by this table. Re-check with the adapters' own request bodies after the change (embed without options, chat `num_ctx` 6144, `keep_alive` 30m, both models already loaded; 2026-12-20, `ollama ps` afterwards: bge-m3 664 MB ctx 4096 and qwen3:8b 5.9 GB ctx 6144, both 100% GPU, 6465 MiB of 8151 MiB used): embed 1.74 s, then chat 0.43 s, embed 0.069 s, chat 0.66 s, embed 0.040 s, chat 0.41 s, embed 0.034 s. Margin at 6144: 8151 - 6465 = 1686 MiB VRAM free. Consequences: set `Ai:Ollama:NumCtx` to 6144 or less on an 8 GB GPU (default 6144; larger values are allowed but log a startup warning); every chat call must send the same `num_ctx` and `keep_alive`, because a different value reloads the model; `keep_alive` is sent from configuration (default 30m) on embed and chat. Cold loads remain: the first embed after idle about 5 s and the first chat about 15-17 s, which the 180 s chat timeout and the bounded queue absorb. Query embeddings use their own 30 s timeout and at most one retry so an interactive question fails fast. Not measured: `OLLAMA_MAX_LOADED_MODELS` (would restart the owner's Ollama); numbers for GPUs other than this one.
 
 ### Multilingual sanity check
 Set (reconstructed; the original 2026-12-20 eight-sentence set was not stored): one fact ("employees get 30 days of paid annual leave") in English, Arabic and German, one unrelated topic (a cake recipe) in the same three languages, and one question per language. Criterion: for each question, the lowest cosine over the three translations of the fact must beat the highest cosine over the three unrelated sentences (same-language and cross-language). The same check runs as the test `Bge_M3_RanksTranslationAboveUnrelated_ForArabicEnglishGerman`.
@@ -41,6 +49,6 @@ This is a small, strict check (it includes cross-language matches); it is a sani
 ## Consequences
 - Changing the embedding model or its dimension changes the vector space, so it requires a new Qdrant collection (one collection per model and dimension), re-embedding all chunks and a switch-over; a collection never holds two models.
 - `nomic-embed-text` needs task prefixes (`search_query: `, `search_document: `); `bge-m3` needs none, so the prefixes default to empty.
-- Quality and latency depend on local hardware; with one 8 GB GPU, embedding and chat models swap in and out (see above).
+- Quality and latency depend on local hardware; with one 8 GB GPU the chat `num_ctx` must stay at 6144 or below for both models to remain resident (see above).
 - Failure behaviour: transient Ollama failures are retried 3 times (200 ms x 2^n); a missing model (HTTP 404) or an unreachable host is a `DependencyUnavailableException`, and `OllamaHealthCheck` (tag `dependencies`, not `ready`) reports it without affecting `/health/ready`.
 - The ports allow another provider later.

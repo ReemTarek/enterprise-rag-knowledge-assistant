@@ -149,11 +149,17 @@ Ollama runs natively on Windows, outside Compose (unchanged). The API on the hos
 Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
 download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
 (`bge-m3`), `EmbeddingDimensions` (1024), `TimeoutSeconds` (180, per attempt), `MaxConcurrentChats` (2), `QueueWaitSeconds`
-(60), `NumCtx` (8192), `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
+(60), `NumCtx` (6144), `KeepAlive` (30m, sent in every embed and chat request), `QueryTimeoutSeconds` (30) and `QueryMaxRetries` (1) for query embeddings, `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
 `search_query: ` / `search_document: `). The adapters retry connection errors and 5xx (and embedding timeouts, not chat timeouts) three times (200 ms x 2^n),
 never log or return request or response text, and `OllamaHealthCheck` (tag `dependencies`, not `ready`) reports a missing
-host or model without affecting `/health/ready`. On an 8 GB GPU the two models do not stay loaded together, so the first
-chat after an embedding (or the reverse) pays a model load of roughly 10 to 14 s (measured, see the ADR). Tests that need
+host or model without affecting `/health/ready`.
+
+**Warning (8 GB GPUs): keep `Ai__Ollama__NumCtx` at 6144 or below.** Measured on an RTX 5050 Laptop 8 GB (same `num_ctx` on every
+call, order embed, chat, embed, chat, embed): with `num_ctx` 4096 and 6144 both `bge-m3` (0.66 GB) and `qwen3:8b`
+(5.58 / 5.88 GB) stay resident and warm calls take 0.04-0.10 s; with 8192 they evict each other on every call (11-15 s each).
+Cold first calls: embed about 5 s, chat about 15-17 s. A higher value is not rejected, but the API and Worker log a startup
+warning. Every chat call sends the same `num_ctx` and `keep_alive` (a different value reloads the model). Raw table:
+ADR 0002. Tests that need
 Ollama (`OllamaLiveTests`) are skipped with a visible reason when Ollama or a model is missing (CI has none); point them at
 another host with `Ai__Ollama__BaseUrl`.
 
