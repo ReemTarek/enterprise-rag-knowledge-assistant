@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\AiFakes.cs" Link="Fakes\AiFakes.cs" />
+    <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\InMemoryVectorStore.cs" Link="Fakes\InMemoryVectorStore.cs" />
   </ItemGroup>
 
 </Project>

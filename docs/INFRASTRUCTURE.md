@@ -5,9 +5,9 @@ reference for Compose, configuration and deployment. Decision record: ADR 0006.
 
 ## Local environment (Docker Compose)
 
-`docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the service
-`sqlserver` (SQL Server 2022, pinned tag `2022-CU14-ubuntu-22.04`) published on `127.0.0.1:1433` for the API/E2E
-running on the host, and **`deploy`** = the whole application (see "Deployment" below). Naming `sqlserver` on the
+`docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the services
+`sqlserver` (SQL Server 2022, pinned tag `2022-CU14-ubuntu-22.04`) published on `127.0.0.1:1433` and `qdrant` (vector
+database, see "Qdrant") published on `127.0.0.1:6333`, both for the API/E2E running on the host, and **`deploy`** = the whole application (see "Deployment" below). Naming `sqlserver` on the
 command line activates its profile, so the dev command is unchanged; a profile-less `docker compose down` touches
 nothing, use `--profile dev`.
 
@@ -140,6 +140,36 @@ is impossible by construction; the local adapter also checks the resolved path s
 
 Teardown: `docker compose --profile dev down -v` (deletes the dev data).
 
+### Qdrant
+
+Qdrant (vector database for the RAG pipeline, REST on port 6333) runs in Compose, never natively. Image
+`qdrant/qdrant:v1.20.4-unprivileged` (pinned; never `latest`; non-root uid 1000, bash present for the healthcheck), index
+digest `sha256:da8c67842e3d12bf4c553f43187e5777a23eaa73a40ed9014a14f6d7198a048c` (recorded 2026-12-20; Testcontainers uses the
+same tag, `QdrantFixture.Image`).
+
+| Profile | Service | Published | Volume | Network |
+|---|---|---|---|---|
+| dev | `qdrant` | `127.0.0.1:6333` (loopback only) | `qdrant-data` at `/qdrant/storage` | default |
+| deploy | `vectordb` | none | `vectordb-data` at `/qdrant/storage` | `backend` (internal) |
+
+```bash
+docker compose up -d qdrant                 # naming the service activates the dev profile
+curl -fsS http://127.0.0.1:6333/readyz      # "all shards are ready"
+docker compose port qdrant 6333             # 127.0.0.1:6333
+docker compose --profile dev down           # keeps qdrant-data; add -v to delete the dev vectors
+```
+
+Both services: `restart: unless-stopped`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit: 512`, healthcheck = bash
+`/dev/tcp` `GET /readyz` expecting 200 (the probe needs no API key). The root filesystem is not read-only (Qdrant also writes
+snapshot and temp files; only the storage volume is mounted). `QDRANT_API_KEY` is optional: when set, Compose passes it as
+`QDRANT__SERVICE__API_KEY` and requests without the `api-key` header get 401 (verified; `/readyz` stays open); leave it empty on
+loopback-only dev. The application reads `Qdrant__BaseUrl` (default `http://localhost:6333`; in the deploy profile
+`http://vectordb:6333`), `Qdrant__ApiKey` and `Qdrant__TimeoutSeconds` (30). The deploy API and Worker do not call Qdrant yet
+(Tasks 6 and 9), so `/health/ready` does not depend on it; `node scripts/deploy-local.mjs up` still waits for `vectordb` to be
+healthy. One collection per embedding model and dimension (cosine); payload indexes on `knowledgeBaseId`, `documentId`,
+`versionId` (uuid) and `isActive` (bool). Vectors are derived data: SQL stays the authority and a reset volume is rebuilt by
+the index rebuild flow (Task 7).
+
 ### Ollama
 
 Ollama runs natively on Windows, outside Compose (unchanged). The API on the host uses
@@ -265,7 +295,7 @@ supported version) for the helper. From the repository root (PowerShell, cmd or 
 ```bash
 node scripts/deploy-local.mjs up          # creates .env if needed, builds, starts, waits until ready, prints the URL
 node scripts/deploy-local.mjs status      # containers + health
-node scripts/deploy-local.mjs logs api    # last 200 lines (db, migrate, api, worker, web; all without a name)
+node scripts/deploy-local.mjs logs api    # last 200 lines (db, migrate, api, worker, web, vectordb; all without a name)
 node scripts/deploy-local.mjs smoke       # deployed smoke test (Playwright, needs `npm ci` in the frontend once)
 node scripts/deploy-local.mjs down        # stop + remove containers, KEEP data
 node scripts/deploy-local.mjs reset --yes # stop + DELETE the deploy data (database, documents)
@@ -333,6 +363,7 @@ with its validation message (`docker compose --profile deploy logs api`), and th
 | `api` | `enterprise-rag-api:local` | backend, frontend | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
 | `worker` | `enterprise-rag-worker:local` | backend | none | none (see below) | unless-stopped |
 | `web` | `enterprise-rag-web:local` (nginx-unprivileged) | frontend | `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}->8080` | busybox `wget` `/health/ready` through nginx | unless-stopped |
+| `vectordb` | `qdrant/qdrant:v1.20.4-unprivileged` | backend | none | bash `/dev/tcp` `GET /readyz` = 200 | unless-stopped |
 
 Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` and `worker` -> `api` healthy ->
 `web`. A failed migration stops the start (`compose up` fails, the helper points to `logs migrate`). Migrations are
@@ -390,8 +421,8 @@ equals root on the host anyway.
   `reset --yes` deletes the volume irrevocably.
 - **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
 - Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
-- Ollama/Qdrant are not part of the stack yet (AI phases; Ollama will be reached on the host via
-  `host.docker.internal`).
+- Ollama is not part of the stack (AI phases; it runs on the host and will be reached via `host.docker.internal`).
+  Qdrant (`vectordb`) runs but nothing calls it yet.
 
 ### Smoke test
 

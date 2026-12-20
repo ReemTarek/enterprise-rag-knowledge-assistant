@@ -220,7 +220,7 @@ Earlier verification (f58691b): 362 tests (Domain 16, Application 90, Architectu
   opt-out `[AllowWhilePasswordChangeRequired]` on `POST /api/auth/password` and `GET /api/me` only.
 - Every ProblemDetails carries a stable `type` (`https://enterprise-rag.local/problems/<kind>`); enums bind from strings only.
 - Phase 1 rulings still apply: Worker has no database until Phase 6; global soft-delete filter by convention; Serilog.AspNetCore
-  pinned to 10.0.0 and Swashbuckle to 11.0.0 (Smart App Control history); `Ai:Ollama:EmbeddingDimensions` is 1024 since Phase 4 Task 2 (`bge-m3`, ADR 0002).
+  pinned to 10.0.0 and Swashbuckle to 11.0.0 (Smart App Control history); `Ai:Ollama:EmbeddingDimensions` is 1024 since Phase 4 Task 2 (`bge-m3`, ADR 0002). Phase 4 Task 3: Qdrant `v1.20.4-unprivileged` in Compose (dev `qdrant` on 127.0.0.1:6333, deploy `vectordb` unpublished) and `IVectorStore`/`QdrantVectorStore` (REST, contract-tested against the in-memory fake and a real container).
 
 ## Important file locations
 - Spec: docs/superpowers/specs/2026-11-18-enterprise-rag-design.md

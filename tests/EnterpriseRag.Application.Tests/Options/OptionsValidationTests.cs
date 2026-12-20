@@ -349,3 +349,41 @@ public class RateLimitOptionsTests
         Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RateLimitOptions>>().Value);
     }
 }
+
+public class QdrantOptionsTests
+{
+    private static ServiceProvider Build(Dictionary<string, string?> values)
+    {
+        IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var services = new ServiceCollection();
+        services.AddValidatedOptions<QdrantOptions>(config, QdrantOptions.SectionName);
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public void Defaults_AreLocalhostNoKeyThirtySeconds()
+    {
+        using var sp = Build([]);
+        var o = sp.GetRequiredService<IOptions<QdrantOptions>>().Value;
+        Assert.Equal("http://localhost:6333", o.BaseUrl);
+        Assert.Null(o.ApiKey);
+        Assert.Equal(30, o.TimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData("ftp://qdrant:6333")]
+    [InlineData("qdrant:6333")]
+    [InlineData("")]
+    public void InvalidBaseUrl_FailsValidation(string url)
+    {
+        using var sp = Build(new() { ["Qdrant:BaseUrl"] = url });
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<QdrantOptions>>().Value);
+    }
+
+    [Fact]
+    public void ZeroTimeout_FailsValidation()
+    {
+        using var sp = Build(new() { ["Qdrant:TimeoutSeconds"] = "0" });
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<QdrantOptions>>().Value);
+    }
+}

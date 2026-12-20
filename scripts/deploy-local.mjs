@@ -7,7 +7,7 @@
 //   node scripts/deploy-local.mjs up [--no-build]   (adds missing keys) + validate + build + start + wait until ready;
 //                                                   refuses placeholder or unsafe secrets
 //   node scripts/deploy-local.mjs status            containers and health
-//   node scripts/deploy-local.mjs logs [service]    recent logs (db, migrate, api, worker, web)
+//   node scripts/deploy-local.mjs logs [service]    recent logs (db, migrate, api, worker, web, vectordb)
 //   node scripts/deploy-local.mjs smoke             deployed smoke test (Playwright project `deployed`) against the stack
 //   node scripts/deploy-local.mjs down              stop and remove the containers (data volumes kept)
 //   node scripts/deploy-local.mjs reset --yes       ALSO delete the deploy data volumes (database, documents)
@@ -29,7 +29,7 @@ const webDir = path.join(repoRoot, 'frontend', 'enterprise-rag-web');
 const isWindows = process.platform === 'win32';
 const COMPOSE = ['compose', '--profile', 'deploy'];
 const WORKER_SETTLE_SAMPLES = 5;
-const SERVICES = ['db', 'migrate', 'api', 'worker', 'web'];
+const SERVICES = ['db', 'migrate', 'api', 'worker', 'web', 'vectordb'];
 const READY_TIMEOUT_MS = 10 * 60_000;
 
 const log = (message) => console.log(`[deploy] ${message}`);
@@ -317,6 +317,20 @@ export function workerFailure(states) {
 /** True once the worker container is running (the stack is only "up" when this holds). */
 export const workerRunning = (states) => states.worker?.state === 'running' && workerFailure(states) === null;
 
+/**
+ * Qdrant (service `vectordb`) has a healthcheck: starting is fine, running+healthy is ready, anything else (restarting,
+ * exited, dead, paused, unhealthy) is a failure. Returns a message for a failure, otherwise null.
+ */
+export function vectordbFailure(states) {
+  const v = states.vectordb;
+  if (!v || v.state === 'created') return null;
+  if (v.state === 'running' && (!v.health || v.health === 'healthy' || v.health === 'starting')) return null;
+  return `vectordb is not running (state=${v.state}${v.health ? `, health=${v.health}` : ''}${v.exit ? `, exit=${v.exit}` : ''}). See: node scripts/deploy-local.mjs logs vectordb`;
+}
+
+/** True once Qdrant reports healthy (the stack is only "up" when this holds). */
+export const vectordbReady = (states) => states.vectordb?.state === 'running' && states.vectordb.health === 'healthy';
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function webUrl(values) {
@@ -349,13 +363,18 @@ async function waitReady(values) {
       );
     const workerProblem = workerFailure(states);
     if (workerProblem) fail(workerProblem);
+    const vectordbProblem = vectordbFailure(states);
+    if (vectordbProblem) fail(vectordbProblem);
     const status = states.web?.health === 'healthy' ? await httpStatus(`${probe}/health/ready`) : 0;
-    if (status === 200 && workerRunning(states)) {
+    if (status === 200 && workerRunning(states) && vectordbReady(states)) {
       // A crash-looping container alternates running/restarting: it must stay running through a short settle window.
       for (let i = 0; i < WORKER_SETTLE_SAMPLES; i++) {
         await delay(2000);
         const again = serviceStates();
-        const problem = workerFailure(again) ?? (workerRunning(again) ? null : 'worker is not running');
+        const problem =
+          workerFailure(again) ??
+          (workerRunning(again) ? null : 'worker is not running') ??
+          vectordbFailure(again);
         if (problem) fail(problem);
       }
       return;

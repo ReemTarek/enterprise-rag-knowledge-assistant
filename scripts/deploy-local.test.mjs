@@ -13,6 +13,8 @@ import {
   parseEnv,
   updateEnvText,
   validateEnv,
+  vectordbFailure,
+  vectordbReady,
   workerFailure,
   workerRunning,
 } from './deploy-local.mjs';
@@ -163,6 +165,21 @@ test('worker verification: running is fine, restarting/exited is a failure, not-
     assert.equal(workerRunning({ worker: { state } }), false, state);
   }
   assert.match(workerFailure({ worker: { state: 'running', health: 'unhealthy' } }), /health=unhealthy/);
+});
+
+test('vectordb verification: starting is fine, exited/restarting/unhealthy is a failure, ready needs healthy', () => {
+  assert.equal(vectordbFailure({}), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'created' } }), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'running', health: 'starting' } }), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'running', health: 'healthy' } }), null);
+  assert.equal(vectordbReady({ vectordb: { state: 'running', health: 'healthy' } }), true);
+  assert.equal(vectordbReady({ vectordb: { state: 'running', health: 'starting' } }), false);
+  assert.equal(vectordbReady({}), false, 'ready requires the vector database to be healthy');
+  for (const state of ['restarting', 'exited', 'dead', 'paused']) {
+    assert.match(vectordbFailure({ vectordb: { state, exit: 1 } }), /vectordb is not running/, state);
+    assert.equal(vectordbReady({ vectordb: { state } }), false, state);
+  }
+  assert.match(vectordbFailure({ vectordb: { state: 'running', health: 'unhealthy' } }), /health=unhealthy/);
 });
 
 test('docker-compose.yml: worker gets the settings ValidateOnStart needs, still hardened', () => {

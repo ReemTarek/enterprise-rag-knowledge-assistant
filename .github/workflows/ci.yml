@@ -331,7 +331,7 @@ jobs:
           {
             echo "### docker compose --profile deploy ps --all"
             docker compose --profile deploy ps --all
-            for svc in db migrate api worker web; do
+            for svc in db migrate api worker web vectordb; do
               echo
               echo "### $svc (last 200 lines)"
               docker compose --profile deploy logs --no-color --tail 200 "$svc"

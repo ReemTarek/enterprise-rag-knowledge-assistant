@@ -22,7 +22,7 @@ internal sealed class StubHandler(Func<StubRequest, Task<HttpResponseMessage>> r
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-        var stub = new StubRequest(request.Method.Method, request.RequestUri!.AbsolutePath, body, Interlocked.Increment(ref _calls), cancellationToken);
+        var stub = new StubRequest(request.Method.Method, request.RequestUri!.AbsolutePath, body, Interlocked.Increment(ref _calls), cancellationToken, request.RequestUri.Query);
         lock (Requests)
         {
             Requests.Add(stub);
@@ -32,7 +32,7 @@ internal sealed class StubHandler(Func<StubRequest, Task<HttpResponseMessage>> r
     }
 }
 
-internal sealed record StubRequest(string Method, string Path, string Body, int Number, CancellationToken CancellationToken = default)
+internal sealed record StubRequest(string Method, string Path, string Body, int Number, CancellationToken CancellationToken = default, string Query = "")
 {
     public JsonElement Json => JsonDocument.Parse(Body).RootElement;
 }
