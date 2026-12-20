@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   DEPLOY_KEYS,
+  REQUIRED_SECRET_KEYS,
+  SECRET_KEYS,
   generatePassword,
   generateSigningKey,
   isPlaceholder,
@@ -189,4 +191,32 @@ test('docker-compose.yml: worker gets the settings ValidateOnStart needs, still 
     assert.ok(worker.includes(key), key);
   assert.ok(worker.includes('documents-data:/var/lib/enterprise-rag/documents'));
   assert.ok(worker.includes('<<: *hardening'));
+});
+
+test('vectordb verification: a vectordb service missing from compose ps is an immediate, clear error', () => {
+  const others = { db: { state: 'running', health: 'healthy' }, api: { state: 'running', health: 'healthy' } };
+  const message = vectordbFailure(others);
+  assert.match(message, /vectordb/);
+  assert.match(message, /missing|not (listed|defined)/i);
+  assert.equal(vectordbFailure({}), null, 'an empty (failed) compose ps stays "still starting"');
+  assert.equal(vectordbReady(others), false);
+});
+
+test('QDRANT_API_KEY is a secret for masking and the leak scan, but optional for validation', () => {
+  assert.ok(SECRET_KEYS.includes('QDRANT_API_KEY'));
+  assert.ok(!REQUIRED_SECRET_KEYS.includes('QDRANT_API_KEY'));
+  assert.deepEqual(
+    validateEnv({
+      MSSQL_SA_PASSWORD: 'Str0ng-Passw0rd!x',
+      JWT_SIGNING_KEY: 'k'.repeat(48),
+      SEED_ADMIN_PASSWORD: 'Admin-Passw0rd-1234',
+      WEB_PORT: '8080',
+    }),
+    [],
+    'an unset QDRANT_API_KEY must not fail validation',
+  );
+  assert.match(
+    validateEnv({ QDRANT_API_KEY: 'CHANGE_ME', MSSQL_SA_PASSWORD: 'Str0ng-Passw0rd!x', JWT_SIGNING_KEY: 'k'.repeat(48), SEED_ADMIN_PASSWORD: 'Admin-Passw0rd-1234', WEB_PORT: '8080' }).join('\n'),
+    /QDRANT_API_KEY is still/,
+  );
 });

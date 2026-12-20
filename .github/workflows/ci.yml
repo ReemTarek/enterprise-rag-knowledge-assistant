@@ -284,10 +284,11 @@ jobs:
         run: |
           node --input-type=module -e "
             import { readFileSync } from 'node:fs';
-            import { parseEnv, SECRET_KEYS } from './scripts/deploy-local.mjs';
+            import { parseEnv, REQUIRED_SECRET_KEYS, SECRET_KEYS } from './scripts/deploy-local.mjs';
             const values = parseEnv(readFileSync('.env', 'utf8'));
+            for (const key of REQUIRED_SECRET_KEYS) if (!values[key]) throw new Error(key + ' missing from .env');
             for (const key of SECRET_KEYS) {
-              if (!values[key]) throw new Error(key + ' missing from .env');
+              if (!values[key]) continue; // optional secrets (QDRANT_API_KEY) are masked only when set
               console.log('::add-mask::' + values[key]);
             }
           "

@@ -27,11 +27,17 @@ x-sqlserver: &sqlserver
   restart: unless-stopped
 
 # Qdrant vector database: pinned tag (never latest; digest in docs/INFRASTRUCTURE.md), non-root (uid 1000) image, bash present
-# for the /dev/tcp healthcheck (GET /readyz is exempt from the optional API key). QDRANT_API_KEY is optional (empty = no key).
+# for the /dev/tcp healthcheck (GET /readyz is exempt from the optional API key). QDRANT_API_KEY is optional. Qdrant logs
+# "api_key is set but empty" when QDRANT__SERVICE__API_KEY exists with an empty value, so the container never gets that
+# variable from Compose: the entrypoint exports it only when QDRANT_API_KEY (ignored by Qdrant itself) is non-empty.
 x-qdrant: &qdrant
   image: qdrant/qdrant:v1.20.4-unprivileged
   environment:
-    QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+    QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  entrypoint:
+    - bash
+    - -c
+    - 'if [ -n "$$QDRANT_API_KEY" ]; then export QDRANT__SERVICE__API_KEY="$$QDRANT_API_KEY"; fi; exec ./entrypoint.sh'
   healthcheck:
     test:
       - CMD

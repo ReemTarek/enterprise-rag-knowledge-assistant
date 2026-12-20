@@ -39,6 +39,7 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
 
     public async Task EnsureCollectionAsync(string collection, int dimensions, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
         var info = await GetCollectionAsync(collection, ct);
         if (info is null)
         {
@@ -78,6 +79,7 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
 
     public async Task<VectorCollectionInfo?> GetCollectionAsync(string collection, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
         using var reply = await SendAsync("get_collection", HttpMethod.Get, CollectionPath(collection), null, ct);
         if (reply.Status == (int)HttpStatusCode.NotFound)
         {
@@ -97,6 +99,8 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
 
     public async Task UpsertAsync(string collection, IReadOnlyList<VectorPoint> points, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
+        ArgumentNullException.ThrowIfNull(points);
         if (points.Count == 0)
         {
             return;
@@ -118,11 +122,22 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
     public async Task<IReadOnlyList<VectorHit>> SearchAsync(
         string collection, float[] vector, VectorSearchFilter filter, int limit, float scoreThreshold, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
+        ArgumentNullException.ThrowIfNull(vector);
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(filter.KnowledgeBaseIds);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        if (!float.IsFinite(scoreThreshold))
+        {
+            throw new ArgumentOutOfRangeException(nameof(scoreThreshold), "The score threshold must be a finite number.");
+        }
+
         if (filter.KnowledgeBaseIds.Count == 0)
         {
             return []; // an empty readable list means nothing is readable, never "no filter": send no request at all
         }
+
+        var allowed = filter.KnowledgeBaseIds.ToHashSet();
 
         var must = new List<object>
         {
@@ -157,6 +172,13 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
                 {
                     var payload = point.GetProperty("payload").Deserialize<ChunkPayload>(Json)
                         ?? throw new InvalidOperationException("vector_store_response_invalid");
+                    // Defence in depth: the server filters, but a hit outside the caller's scope is dropped here too.
+                    if (!allowed.Contains(payload.KnowledgeBaseId) || (filter.OnlyActive && !payload.IsActive))
+                    {
+                        logger.LogWarning("Qdrant returned a hit outside the search filter; dropped");
+                        continue;
+                    }
+
                     hits.Add(new VectorHit(point.GetProperty("id").GetGuid(), point.GetProperty("score").GetSingle(), payload));
                 }
                 catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -171,6 +193,7 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
 
     public async Task SetActiveAsync(string collection, Guid versionId, bool isActive, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
         var body = new Dictionary<string, object?>
         {
             ["payload"] = new Dictionary<string, object?> { ["isActive"] = isActive },
@@ -180,17 +203,27 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
         ExpectCollection(reply, "set_payload");
     }
 
-    public Task<long> CountByVersionAsync(string collection, Guid versionId, CancellationToken ct) =>
-        CountAsync(collection, Match("versionId", versionId.ToString()), ct);
+    public Task<long> CountByVersionAsync(string collection, Guid versionId, CancellationToken ct)
+    {
+        VectorCollectionName.Validate(collection);
+        return CountAsync(collection, Match("versionId", versionId.ToString()), ct);
+    }
 
-    public Task DeleteByVersionAsync(string collection, Guid versionId, CancellationToken ct) =>
-        DeleteByFilterAsync(collection, Match("versionId", versionId.ToString()), ct);
+    public Task DeleteByVersionAsync(string collection, Guid versionId, CancellationToken ct)
+    {
+        VectorCollectionName.Validate(collection);
+        return DeleteByFilterAsync(collection, Match("versionId", versionId.ToString()), ct);
+    }
 
-    public Task DeleteByDocumentAsync(string collection, Guid documentId, CancellationToken ct) =>
-        DeleteByFilterAsync(collection, Match("documentId", documentId.ToString()), ct);
+    public Task DeleteByDocumentAsync(string collection, Guid documentId, CancellationToken ct)
+    {
+        VectorCollectionName.Validate(collection);
+        return DeleteByFilterAsync(collection, Match("documentId", documentId.ToString()), ct);
+    }
 
     public async Task DeleteCollectionAsync(string collection, CancellationToken ct)
     {
+        VectorCollectionName.Validate(collection);
         using var reply = await SendAsync("delete_collection", HttpMethod.Delete, CollectionPath(collection), null, ct);
         if (reply.Status != (int)HttpStatusCode.NotFound)
         {

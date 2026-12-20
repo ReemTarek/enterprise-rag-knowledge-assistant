@@ -59,8 +59,11 @@ export function generatePassword(length) {
 /** 48 random bytes, base64url (64 characters). */
 export const generateSigningKey = () => randomBytes(48).toString('base64url');
 
-/** Secrets this script generates (and replaces when they are placeholders). */
-export const SECRET_KEYS = ['MSSQL_SA_PASSWORD', 'JWT_SIGNING_KEY', 'SEED_ADMIN_PASSWORD'];
+/** Secrets the deployment cannot start without (generated, and replaced when they are placeholders). */
+export const REQUIRED_SECRET_KEYS = ['MSSQL_SA_PASSWORD', 'JWT_SIGNING_KEY', 'SEED_ADMIN_PASSWORD'];
+
+/** Every secret that must be masked in CI and scanned for in logs; QDRANT_API_KEY is optional (empty = no key). */
+export const SECRET_KEYS = [...REQUIRED_SECRET_KEYS, 'QDRANT_API_KEY'];
 
 /** Values the deploy profile needs, in .env order. Functions generate a fresh secret; strings are plain defaults. */
 export const DEPLOY_KEYS = [
@@ -323,7 +326,13 @@ export const workerRunning = (states) => states.worker?.state === 'running' && w
  */
 export function vectordbFailure(states) {
   const v = states.vectordb;
-  if (!v || v.state === 'created') return null;
+  if (!v) {
+    // `compose ps` returned services but not this one: it is not defined for this profile (an empty answer means ps itself failed).
+    return Object.keys(states).length > 0
+      ? 'vectordb is missing from `docker compose ps` (the deploy profile of docker-compose.yml must define the vectordb service). See: node scripts/deploy-local.mjs status'
+      : null;
+  }
+  if (v.state === 'created') return null;
   if (v.state === 'running' && (!v.health || v.health === 'healthy' || v.health === 'starting')) return null;
   return `vectordb is not running (state=${v.state}${v.health ? `, health=${v.health}` : ''}${v.exit ? `, exit=${v.exit}` : ''}). See: node scripts/deploy-local.mjs logs vectordb`;
 }

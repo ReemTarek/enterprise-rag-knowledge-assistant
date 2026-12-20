@@ -161,9 +161,8 @@ docker compose --profile dev down           # keeps qdrant-data; add -v to delet
 
 Both services: `restart: unless-stopped`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit: 512`, healthcheck = bash
 `/dev/tcp` `GET /readyz` expecting 200 (the probe needs no API key). The root filesystem is not read-only (Qdrant also writes
-snapshot and temp files; only the storage volume is mounted). `QDRANT_API_KEY` is optional: when set, Compose passes it as
-`QDRANT__SERVICE__API_KEY` and requests without the `api-key` header get 401 (verified; `/readyz` stays open); leave it empty on
-loopback-only dev. The application reads `Qdrant__BaseUrl` (default `http://localhost:6333`; in the deploy profile
+snapshot and temp files; only the storage volume is mounted). `QDRANT_API_KEY` is optional: when set, the container entrypoint exports it as
+`QDRANT__SERVICE__API_KEY` and requests without the `api-key` header get 401 (verified; `/readyz` stays open); when unset or empty the variable is absent from the container (an empty `QDRANT__SERVICE__API_KEY` makes Qdrant log "api_key is set but empty"; verified no such line); leave it empty on loopback-only dev. It is listed in `SECRET_KEYS` of `scripts/deploy-local.mjs`, so CI masks it and scans logs for it if it is ever set. The adapter rejects collection names outside `^[a-z0-9_-]{1,64}$`, a non-finite score threshold and a limit below 1, and drops any hit whose payload falls outside the search filter. The application reads `Qdrant__BaseUrl` (default `http://localhost:6333`; in the deploy profile
 `http://vectordb:6333`), `Qdrant__ApiKey` and `Qdrant__TimeoutSeconds` (30). The deploy API and Worker do not call Qdrant yet
 (Tasks 6 and 9), so `/health/ready` does not depend on it; `node scripts/deploy-local.mjs up` still waits for `vectordb` to be
 healthy. One collection per embedding model and dimension (cosine); payload indexes on `knowledgeBaseId`, `documentId`,
@@ -179,7 +178,7 @@ Ollama runs natively on Windows, outside Compose (unchanged). The API on the hos
 Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
 download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
 (`bge-m3`), `EmbeddingDimensions` (1024), `TimeoutSeconds` (180, per attempt), `MaxConcurrentChats` (2), `QueueWaitSeconds`
-(60), `NumCtx` (6144), `KeepAlive` (30m, sent in every embed and chat request), `QueryTimeoutSeconds` (30) and `QueryMaxRetries` (1) for query embeddings, `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
+(60), `NumCtx` (6144), `KeepAlive` (30m, sent in every embed and chat request; a duration such as `30m` or `-1m` goes out as a JSON string, a whole number of seconds such as `-1` as a JSON number, because Ollama answers 400 for a number sent as a string), `QueryTimeoutSeconds` (30) and `QueryMaxRetries` (1) for query embeddings, `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
 `search_query: ` / `search_document: `). The adapters retry connection errors and 5xx (and embedding timeouts, not chat timeouts) three times (200 ms x 2^n),
 never log or return request or response text, and `OllamaHealthCheck` (tag `dependencies`, not `ready`) reports a missing
 host or model without affecting `/health/ready`.
@@ -187,8 +186,7 @@ host or model without affecting `/health/ready`.
 **Warning (8 GB GPUs): keep `Ai__Ollama__NumCtx` at 6144 or below.** Measured on an RTX 5050 Laptop 8 GB (same `num_ctx` on every
 call, order embed, chat, embed, chat, embed): with `num_ctx` 4096 and 6144 both `bge-m3` (0.66 GB) and `qwen3:8b`
 (5.58 / 5.88 GB) stay resident and warm calls take 0.04-0.10 s; with 8192 they evict each other on every call (11-15 s each).
-Cold first calls: embed about 5 s, chat about 15-17 s. A higher value is not rejected, but the API and Worker log a startup
-warning. Every chat call sends the same `num_ctx` and `keep_alive` (a different value reloads the model). Raw table:
+Cold first calls: embed about 5 s, chat about 15-17 s. A higher value is not rejected, but a warning is logged when the Ollama options are first resolved (by the first embedding or chat call or health check; hosts do not resolve them eagerly at startup yet, a later task may). Every chat call sends the same `num_ctx` and `keep_alive` (a different value reloads the model). Raw table:
 ADR 0002. Tests that need
 Ollama (`OllamaLiveTests`) are skipped with a visible reason when Ollama or a model is missing (CI has none); point them at
 another host with `Ai__Ollama__BaseUrl`.

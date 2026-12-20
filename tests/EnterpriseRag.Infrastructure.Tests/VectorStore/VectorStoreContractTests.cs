@@ -138,6 +138,18 @@ public abstract class VectorStoreContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Search_WithWrongDimensionQuery_IsRejected()
+    {
+        await Ensure();
+        await Upsert(Point(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 0, "text"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Store.SearchAsync(
+            _collection, new float[Dims + 2], new VectorSearchFilter([Guid.NewGuid()], true), 5, 0f, CancellationToken.None));
+
+        Assert.Equal("vector_store_rejected", ex.Message);
+    }
+
+    [Fact]
     public async Task Search_OnlyActive_ExcludesInactivePoints()
     {
         await Ensure();

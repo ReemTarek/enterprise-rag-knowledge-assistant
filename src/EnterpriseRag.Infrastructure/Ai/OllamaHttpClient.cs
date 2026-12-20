@@ -134,7 +134,7 @@ public sealed class OllamaHttpClient(
 internal sealed record OllamaEmbedRequest(
     [property: JsonPropertyName("model")] string Model,
     [property: JsonPropertyName("input")] IReadOnlyList<string> Input,
-    [property: JsonPropertyName("keep_alive")] string KeepAlive);
+    [property: JsonPropertyName("keep_alive")] object KeepAlive);
 
 internal sealed record OllamaEmbedResponse([property: JsonPropertyName("embeddings")] float[][]? Embeddings);
 
@@ -152,7 +152,7 @@ internal sealed record OllamaChatRequest(
     [property: JsonPropertyName("stream")] bool Stream,
     [property: JsonPropertyName("think")] bool Think,
     [property: JsonPropertyName("options")] OllamaChatOptions Options,
-    [property: JsonPropertyName("keep_alive")] string KeepAlive);
+    [property: JsonPropertyName("keep_alive")] object KeepAlive);
 
 internal sealed record OllamaChatResponse([property: JsonPropertyName("message")] OllamaChatMessage? Message);
 

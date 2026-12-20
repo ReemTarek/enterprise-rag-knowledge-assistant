@@ -45,7 +45,7 @@ public sealed class OllamaOptions : IValidatableObject
     /// <summary>
     /// Context window requested per chat call (<c>options.num_ctx</c>), sent identically on every chat call. Measured on an
     /// RTX 5050 (8 GB): 4096 and 6144 keep <c>bge-m3</c> and <c>qwen3:8b</c> resident together; 8192 makes them evict each
-    /// other on every call (11-15 s). Larger values are allowed but logged as a warning at startup (see ADR 0002).
+    /// other on every call (11-15 s). Larger values are allowed but logged as a warning when the options are first resolved (see ADR 0002).
     /// </summary>
     [Range(512, 131072)]
     public int NumCtx { get; set; } = MaxNumCtxForEightGbGpu;
@@ -55,11 +55,19 @@ public sealed class OllamaOptions : IValidatableObject
 
     /// <summary>
     /// <c>keep_alive</c> sent in every embed and chat request body: how long Ollama keeps the model loaded after a call
-    /// (a duration such as <c>30m</c> or <c>1h30m</c>, <c>-1</c> forever, <c>0</c> unload at once).
+    /// (a duration such as <c>30m</c> or <c>1h30m</c>, or a whole number of seconds: <c>-1</c> forever, <c>0</c> unload at once).
+    /// Ollama rejects a bare number sent as a JSON string (HTTP 400, measured), so whole numbers are sent as JSON numbers
+    /// and durations as JSON strings (see <see cref="KeepAliveRequestValue"/>).
     /// </summary>
     [Required(AllowEmptyStrings = false)]
-    [RegularExpression(@"^(-?\d+|(\d+(\.\d+)?(ms|s|m|h))+)$", ErrorMessage = "KeepAlive must be a duration such as 30m or 1h30m, or a number of seconds.")]
+    [RegularExpression(@"^(-?\d{1,9}|-?(\d+(\.\d+)?(ms|s|m|h))+)$", ErrorMessage = "KeepAlive must be a duration such as 30m or 1h30m, or a whole number of seconds.")]
     public string KeepAlive { get; set; } = "30m";
+
+    /// <summary>The value to serialise as <c>keep_alive</c>: a number for a whole number of seconds, otherwise the duration string.</summary>
+    public object KeepAliveRequestValue =>
+        int.TryParse(KeepAlive, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            ? seconds
+            : KeepAlive;
 
     /// <summary>Per-attempt timeout of a query embedding (an interactive question), much shorter than <see cref="TimeoutSeconds"/>.</summary>
     [Range(1, 600)]

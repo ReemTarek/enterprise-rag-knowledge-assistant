@@ -28,7 +28,7 @@ public sealed class OllamaChatCompletionService(OllamaHttpClient client, OllamaO
                 Stream: false,
                 Think: false,
                 new OllamaChatOptions(options.NumCtx, request.MaxOutputTokens),
-                options.KeepAlive);
+                options.KeepAliveRequestValue);
 
             // A chat call can legitimately run for minutes; retrying a timeout would triple the caller's wait.
             var response = await client.PostAsync<OllamaChatRequest, OllamaChatResponse>(

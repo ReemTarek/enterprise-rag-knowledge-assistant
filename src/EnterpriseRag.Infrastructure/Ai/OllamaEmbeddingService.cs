@@ -30,7 +30,7 @@ public sealed class OllamaEmbeddingService(OllamaHttpClient client, OllamaOption
 
             var response = await client.PostAsync<OllamaEmbedRequest, OllamaEmbedResponse>(
                 "api/embed",
-                new OllamaEmbedRequest(options.EmbeddingModel, batch, options.KeepAlive),
+                new OllamaEmbedRequest(options.EmbeddingModel, batch, options.KeepAliveRequestValue),
                 FailureReasonCodes.EmbeddingUnavailable,
                 retryTimeouts: true,
                 ct,

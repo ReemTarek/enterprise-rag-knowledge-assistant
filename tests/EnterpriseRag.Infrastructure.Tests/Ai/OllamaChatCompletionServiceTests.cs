@@ -52,6 +52,24 @@ public sealed class OllamaChatCompletionServiceTests
         Assert.Equal(["30m", "1h"], handler.Requests.OrderBy(r => r.Number).Select(r => r.Json.GetProperty("keep_alive").GetString()));
     }
 
+    [Theory]
+    [InlineData("-1", System.Text.Json.JsonValueKind.Number)]
+    [InlineData("3600", System.Text.Json.JsonValueKind.Number)]
+    [InlineData("0", System.Text.Json.JsonValueKind.Number)]
+    [InlineData("30m", System.Text.Json.JsonValueKind.String)]
+    [InlineData("-1m", System.Text.Json.JsonValueKind.String)]
+    [InlineData("1h30m", System.Text.Json.JsonValueKind.String)]
+    public async Task Chat_KeepAlive_IsSentInTheShapeOllamaAccepts(string configured, System.Text.Json.JsonValueKind kind)
+    {
+        // Ollama answers 400 for a bare number sent as a JSON string ("-1", "3600"): whole numbers go out as JSON numbers.
+        var handler = new StubHandler(_ => Reply("ok"));
+        await Service(handler, OllamaTest.Options(o => o.KeepAlive = configured)).CompleteAsync(Request(), CancellationToken.None);
+
+        var sent = handler.Requests.Single().Json.GetProperty("keep_alive");
+        Assert.Equal(kind, sent.ValueKind);
+        Assert.Equal(configured, sent.GetRawText().Trim('"'));
+    }
+
     [Fact]
     public async Task Chat_EveryCall_SendsIdenticalLoadOptions()
     {

@@ -104,6 +104,9 @@ public class OptionsValidationTests
     [InlineData("")]
     [InlineData("soon")]
     [InlineData("30 minutes")]
+    [InlineData("-")]
+    [InlineData("1.5")]
+    [InlineData("m")]
     public void InvalidKeepAlive_FailsValidation(string keepAlive)
     {
         var v = Valid();
@@ -117,6 +120,8 @@ public class OptionsValidationTests
     [InlineData("1h30m")]
     [InlineData("300s")]
     [InlineData("-1")]
+    [InlineData("-1m")]
+    [InlineData("3600")]
     [InlineData("0")]
     public void ValidKeepAlive_Resolves(string keepAlive)
     {

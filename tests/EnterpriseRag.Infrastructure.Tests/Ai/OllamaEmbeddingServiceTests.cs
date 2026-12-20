@@ -160,6 +160,22 @@ public sealed class OllamaEmbeddingServiceTests
         Assert.Equal("timeout", ex.Code);
     }
 
+    [Theory]
+    [InlineData("-1", System.Text.Json.JsonValueKind.Number)]
+    [InlineData("3600", System.Text.Json.JsonValueKind.Number)]
+    [InlineData("30m", System.Text.Json.JsonValueKind.String)]
+    [InlineData("-1m", System.Text.Json.JsonValueKind.String)]
+    public async Task Embed_KeepAlive_IsSentInTheShapeOllamaAccepts(string configured, System.Text.Json.JsonValueKind kind)
+    {
+        // Ollama answers 400 for a bare number sent as a JSON string ("-1", "3600"): whole numbers go out as JSON numbers.
+        var handler = new StubHandler(EchoVectors);
+        await Service(handler, OllamaTest.Options(o => o.KeepAlive = configured)).EmbedAsync(["a"], EmbeddingPurpose.Document, CancellationToken.None);
+
+        var sent = handler.Requests.Single().Json.GetProperty("keep_alive");
+        Assert.Equal(kind, sent.ValueKind);
+        Assert.Equal(configured, sent.GetRawText().Trim('"'));
+    }
+
     [Fact]
     public async Task Embed_SendsKeepAliveFromConfiguration()
     {

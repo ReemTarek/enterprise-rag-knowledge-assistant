@@ -32,6 +32,8 @@ public sealed record VectorCollectionInfo(int Dimensions, string Distance, long 
 /// <c>InvalidOperationException("vector_store_rejected")</c>; reading or writing a collection that does not exist
 /// (for example after a volume reset) throws <c>InvalidOperationException("vector_collection_missing")</c>, whereas deletes and
 /// counts on a missing collection are no-ops returning 0. Messages never contain text, vectors or addresses.
+/// Every <c>collection</c> argument must satisfy <see cref="VectorCollectionName"/> (<see cref="ArgumentException"/> otherwise, nothing is sent).
+/// <see cref="UpsertAsync"/> is one request: callers send bounded batches (the ingestion pipeline in Task 6 chooses the batch size); the store does not split or size-check a batch.
 /// </remarks>
 public interface IVectorStore
 {
@@ -41,10 +43,15 @@ public interface IVectorStore
     /// <summary>The collection's settings, or null when it does not exist.</summary>
     Task<VectorCollectionInfo?> GetCollectionAsync(string collection, CancellationToken ct);
 
-    /// <summary>Inserts or overwrites points by id; visible to searches when the call returns.</summary>
+    /// <summary>Inserts or overwrites points by id in a single request; visible to searches when the call returns. Callers send at most the configured batch.</summary>
     Task UpsertAsync(string collection, IReadOnlyList<VectorPoint> points, CancellationToken ct);
 
-    /// <summary>Nearest points within <paramref name="filter"/> scoring at least <paramref name="scoreThreshold"/>, best first, at most <paramref name="limit"/>.</summary>
+    /// <summary>
+    /// Nearest points within <paramref name="filter"/> scoring at least <paramref name="scoreThreshold"/>, best first, at most <paramref name="limit"/>.
+    /// A null argument throws <see cref="ArgumentNullException"/>; <paramref name="limit"/> below 1 or a NaN/infinite threshold throws <see cref="ArgumentOutOfRangeException"/>;
+    /// an empty <see cref="VectorSearchFilter.KnowledgeBaseIds"/> returns an empty list and sends no request; a query vector of the wrong dimension is rejected (<c>vector_store_rejected</c>).
+    /// Hits outside the filter (another knowledge base, or inactive when <c>OnlyActive</c>) are dropped even if the backend returns them.
+    /// </summary>
     Task<IReadOnlyList<VectorHit>> SearchAsync(string collection, float[] vector, VectorSearchFilter filter, int limit, float scoreThreshold, CancellationToken ct);
 
     /// <summary>Sets <c>IsActive</c> on every point of a version.</summary>
@@ -57,4 +64,37 @@ public interface IVectorStore
     Task DeleteByDocumentAsync(string collection, Guid documentId, CancellationToken ct);
 
     Task DeleteCollectionAsync(string collection, CancellationToken ct);
+}
+
+/// <summary>Collection names the store accepts: <c>^[a-z0-9_-]{1,64}$</c> (checked without a regex so a trailing newline cannot pass).</summary>
+public static class VectorCollectionName
+{
+    public const int MaxLength = 64;
+
+    public static bool IsValid(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > MaxLength)
+        {
+            return false;
+        }
+
+        foreach (var c in name)
+        {
+            if (!(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Throws <see cref="ArgumentException"/> (the message never echoes the value) when the name is not valid.</summary>
+    public static void Validate(string? name)
+    {
+        if (!IsValid(name))
+        {
+            throw new ArgumentException("Collection name must match ^[a-z0-9_-]{1,64}$.", "collection");
+        }
+    }
 }

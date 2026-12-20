@@ -88,6 +88,11 @@ public sealed class InMemoryVectorStore : IVectorStore
         lock (_gate)
         {
             var c = Require(collection);
+            if (vector.Length != c.Dimensions)
+            {
+                throw new InvalidOperationException("vector_store_rejected");
+            }
+
             var kbs = filter.KnowledgeBaseIds.ToHashSet();
             var hits = c.Points.Values
                 .Where(p => kbs.Contains(p.Payload.KnowledgeBaseId) && (!filter.OnlyActive || p.Payload.IsActive))
