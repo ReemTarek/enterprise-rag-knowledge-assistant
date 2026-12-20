@@ -89,7 +89,7 @@ dotnet user-secrets set "Seed:AdminPassword" "<strong password>" --project src/E
 | `Storage__S3__ServiceUrl`, `Storage__S3__ForcePathStyle` | no | none, `false` | S3-compatible endpoint (e.g. a self-hosted store); absolute http(s) URL |
 | `Storage__PurgeGraceMinutes` | no | 60 | soft-deleted documents and abandoned uploads older than this are purged |
 | `Storage__PurgeIntervalMinutes` | no | 10 | purge loop period in the Worker |
-| `Storage__TempSweepAgeMinutes` | no | 60 | the Worker deletes `rag-*.tmp` spool files in the temp directory (and `*.tmp` under the Local root) whose last write is older than this (1 to 10080) |
+| `Storage__TempSweepAgeMinutes` | no | 60 | the Worker deletes `rag-*.tmp` spool files in the temp directory (and `*.tmp` under the Local root) whose last write is older than this (5 to 10080) |
 
 Objects are keyed `kb/{kbId}/{documentId}/{versionId}` (GUIDs only). Both adapters accept only `A-Z a-z 0-9 _ - /` between
 non-empty segments (no dots, backslashes, colons, percent signs, Windows device names, more than 512 chars), so traversal
@@ -111,7 +111,9 @@ is impossible by construction; the local adapter also checks the resolved path s
   It needs `Database__ConnectionString` and the same `Storage__*` settings as the API (Compose sets both). Every
   `PurgeIntervalMinutes` (and once at start) it fails Pending/Uploading versions older than the grace period, deletes their
   objects, then deletes the objects and rows of documents soft-deleted longer than the grace period, then sweeps leftover
-  spool files (`SpoolFileSweeper`). It logs counts only.
+  spool files (`SpoolFileSweeper`). It logs counts only. The sweep also runs when the purge fails. Under Compose the API and
+  the Worker have separate `/tmp` tmpfs mounts, so the temp-directory sweep does not see the API's crashed spools (tmpfs is
+  wiped on restart); only the Local-root `*.tmp` sweep on the shared volume is effective there.
   The Worker still has no health endpoint.
 
 ### Quick start (local run)

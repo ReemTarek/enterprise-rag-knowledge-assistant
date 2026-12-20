@@ -171,8 +171,12 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   and ACL-disabled ownership are deployment responsibilities.
 - **Purge**: runs as a system identity (no user, no ACL) in the Worker, idempotent, continues past individual failures and
   logs only counts. Each run also sweeps leftover spool files (`SpoolFileSweeper`): `rag-*.tmp` in the temp directory and,
-  for Local storage, `*.tmp` under the storage root, only when older than `Storage:TempSweepAgeMinutes` (default 60); locked
+  for Local storage, `*.tmp` under the storage root (directory symlinks and reparse points are not followed), only when older
+  than `Storage:TempSweepAgeMinutes` (default 60, minimum 5); the sweep also runs when the purge itself fails. Locked
   files are skipped and stored objects (no `.tmp` extension) are never touched.
+  Caveat under Compose: the API and the Worker each have their own `/tmp` tmpfs, so the Worker's temp-directory sweep never sees
+  spools a crashed API left behind (tmpfs is wiped when the container restarts); only the `*.tmp` sweep of the Local root on
+  the shared volume is effective there.
 
 ## Known trade-offs and deferred items
 

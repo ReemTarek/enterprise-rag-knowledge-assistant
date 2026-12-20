@@ -18,6 +18,19 @@ public sealed class DocumentPurgeService(
     {
         try
         {
+            return await PurgeAsync(ct);
+        }
+        finally
+        {
+            // Independent of the purge outcome: a failing database must not stop leftover spool files from being swept.
+            SweepSpoolFiles();
+        }
+    }
+
+    private async Task<PurgeResult?> PurgeAsync(CancellationToken ct)
+    {
+        try
+        {
             await using var scope = scopeFactory.CreateAsyncScope();
             var result = await scope.ServiceProvider.GetRequiredService<PurgeDeletedDocumentsHandler>().HandleAsync(ct);
             if (result.DocumentsPurged > 0 || result.ObjectsDeleted > 0 || result.Failures > 0)
@@ -27,7 +40,6 @@ public sealed class DocumentPurgeService(
                     result.DocumentsPurged, result.ObjectsDeleted, result.Failures);
             }
 
-            SweepSpoolFiles();
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

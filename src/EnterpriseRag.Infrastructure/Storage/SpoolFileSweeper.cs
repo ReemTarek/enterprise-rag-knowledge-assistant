@@ -34,7 +34,13 @@ public sealed class SpoolFileSweeper(StorageOptions options, IDateTimeProvider c
                 return 0;
             }
 
-            foreach (var path in Directory.EnumerateFiles(directory, pattern, option))
+            // ReparsePoint: never follow directory symlinks/junctions (or delete through file links) out of the root.
+            var enumeration = new EnumerationOptions
+            {
+                RecurseSubdirectories = option == SearchOption.AllDirectories,
+                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+            };
+            foreach (var path in Directory.EnumerateFiles(directory, pattern, enumeration))
             {
                 try
                 {

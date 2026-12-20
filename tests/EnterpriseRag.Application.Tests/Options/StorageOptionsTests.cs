@@ -63,6 +63,7 @@ public class StorageOptionsTests
 
     [Theory]
     [InlineData("0")]
+    [InlineData("4")]
     [InlineData("10081")]
     public void StorageOptions_TempSweepAgeMinutes_RejectsOutOfRange(string value)
     {

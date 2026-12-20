@@ -131,6 +131,22 @@ public sealed class DocumentPurgeServiceTests(SqlServerFixture fixture) : IDispo
     }
 
     [Fact]
+    public async Task PurgeService_StillSweepsSpoolFiles_WhenPurgeHandlerThrows()
+    {
+        Directory.CreateDirectory(_root);
+        var staleTmp = Path.Combine(_root, "stale-upload.tmp");
+        await File.WriteAllBytesAsync(staleTmp, [1]);
+        File.SetLastWriteTimeUtc(staleTmp, Now.AddMinutes(-600));
+        await using var worker = WorkerProvider(
+            "Server=127.0.0.1,1;Database=x;User Id=sa;Password=x;Connect Timeout=1;TrustServerCertificate=True", new FakeDateTimeProvider(Now));
+
+        var result = await worker.GetRequiredService<DocumentPurgeService>().RunOnceAsync(CancellationToken.None);
+
+        Assert.Null(result);
+        Assert.False(File.Exists(staleTmp));
+    }
+
+    [Fact]
     public async Task PurgeService_Failure_IsSwallowed_AndReportedAsNull()
     {
         await using var worker = WorkerProvider(

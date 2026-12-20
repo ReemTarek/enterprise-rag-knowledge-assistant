@@ -80,6 +80,60 @@ public sealed class SpoolFileSweeperTests : IDisposable
         }
     }
 
+    /// <summary>Symlink first; on Windows without the privilege, an NTFS junction (a reparse point that needs none).</summary>
+    private static bool TryLinkDirectory(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+        }
+
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+        {
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var process = System.Diagnostics.Process.Start(psi);
+        process?.WaitForExit(10_000);
+        return process is { ExitCode: 0 } && Directory.Exists(link);
+    }
+
+    [Fact]
+    public void Sweeper_DoesNotFollowDirectoryLinks_UnderLocalRoot()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "rag-sweep-outside-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var victim = Touch(outside, "victim.tmp", Now.AddMinutes(-600));
+            var inside = Touch(_root, "inside.tmp", Now.AddMinutes(-600));
+            if (!TryLinkDirectory(Path.Combine(_root, "link"), outside))
+            {
+                return; // the platform or the account may not create links; nothing to assert then
+            }
+
+            Sweeper().Sweep();
+
+            Assert.True(File.Exists(victim), "a file reached through a directory symlink must not be deleted");
+            Assert.False(File.Exists(inside));
+        }
+        finally
+        {
+            if (Directory.Exists(outside))
+            {
+                Directory.Delete(outside, recursive: true);
+            }
+        }
+    }
+
     [Fact]
     public void Sweeper_IgnoresLocalRoot_WhenProviderIsS3()
     {
