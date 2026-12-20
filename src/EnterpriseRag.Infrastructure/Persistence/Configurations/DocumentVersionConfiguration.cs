@@ -26,14 +26,13 @@ public sealed class DocumentVersionConfiguration : IEntityTypeConfiguration<Docu
 
         builder.HasIndex(v => new { v.DocumentId, v.VersionNumber }).IsUnique();
 
-        // Duplicate-content backstop for concurrent uploads: one Uploaded version per (knowledge base, SHA-256).
+        // Duplicate-content backstop for concurrent uploads: one active version per (knowledge base, SHA-256).
         // KnowledgeBaseId is a denormalised copy of the document's (set by Document.AddVersion) because a filtered index
-        // cannot join. Status 2 = Uploaded. Soft-deleting a document moves its versions to Deleting, so they leave the
-        // index. PHASE 4 MUST extend this filter (via a migration) to every status that keeps the content active, e.g.
-        // [Status] IN (2, 3, 4) for Uploaded/Processing/Indexed — the Application duplicate check already uses that set.
+        // cannot join. Status 2/3/4 = Uploaded/Processing/Indexed, the set DocumentUploadPipeline.ActiveStatuses uses; Failed,
+        // Deleting and Deleted versions leave the index (soft-deleting a document moves its versions to Deleting).
         builder.HasIndex(v => new { v.KnowledgeBaseId, v.Sha256 })
             .IsUnique()
-            .HasFilter("[Status] = 2 AND [Sha256] IS NOT NULL")
+            .HasFilter("[Status] IN (2, 3, 4) AND [Sha256] IS NOT NULL")
             .HasDatabaseName(ActiveHashIndexName);
     }
 }

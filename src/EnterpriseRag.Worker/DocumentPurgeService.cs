@@ -10,6 +10,7 @@ namespace EnterpriseRag.Worker;
 public sealed class DocumentPurgeService(
     IServiceScopeFactory scopeFactory,
     StorageOptions options,
+    EnterpriseRag.Infrastructure.Storage.SpoolFileSweeper sweeper,
     ILogger<DocumentPurgeService> logger) : BackgroundService
 {
     /// <summary>One purge run. Returns the counts, or null when the run failed (already logged).</summary>
@@ -26,6 +27,7 @@ public sealed class DocumentPurgeService(
                     result.DocumentsPurged, result.ObjectsDeleted, result.Failures);
             }
 
+            SweepSpoolFiles();
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -37,6 +39,22 @@ public sealed class DocumentPurgeService(
             // Type only: exception messages can carry connection strings or paths.
             logger.LogError("Document purge run failed ({ExceptionType}); retrying at the next interval", ex.GetType().Name);
             return null;
+        }
+    }
+
+    private void SweepSpoolFiles()
+    {
+        try
+        {
+            var removed = sweeper.Sweep();
+            if (removed > 0)
+            {
+                logger.LogInformation("Spool sweep removed {Files} leftover temporary files", removed);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Spool sweep failed ({ExceptionType})", ex.GetType().Name);
         }
     }
 

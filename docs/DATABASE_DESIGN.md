@@ -47,3 +47,11 @@ enforcement planned for Phase 10).
 
 Apply with the command in `docs/INFRASTRUCTURE.md`. The API never migrates automatically; the admin seed only runs when the
 schema is current (it skips with a warning if the database is unreachable or has pending migrations).
+
+## Document versions: active-content index (Phase 4, migration `WidenActiveHashIndex`)
+`IX_DocumentVersions_KnowledgeBaseId_Sha256` is unique on `(KnowledgeBaseId, Sha256)` filtered
+`WHERE [Status] IN (2, 3, 4) AND [Sha256] IS NOT NULL` (Uploaded, Processing, Indexed; the set the upload duplicate check
+uses). Phase 3 filtered on Uploaded only, which would have let the same bytes in twice once the Worker moved a version to
+Processing/Indexed. Failed, Deleting and Deleted versions leave the index, so the content can be uploaded again. The
+migration only drops and recreates the index (no data change; existing data cannot violate the wider filter unless a
+duplicate was already stored under a status the old filter ignored, in which case the migration fails loudly).

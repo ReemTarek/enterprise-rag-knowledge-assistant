@@ -61,6 +61,22 @@ public class StorageOptionsTests
         Assert.Equal("/data/rag-files", o.Local.RootPath);
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("10081")]
+    public void StorageOptions_TempSweepAgeMinutes_RejectsOutOfRange(string value)
+    {
+        var values = ValidLocal();
+        values["Storage:TempSweepAgeMinutes"] = value;
+        AssertInvalid(values);
+    }
+
+    [Fact]
+    public void StorageOptions_TempSweepAgeMinutes_DefaultsToSixty()
+    {
+        Assert.Equal(60, Resolve(ValidLocal()).TempSweepAgeMinutes);
+    }
+
     [Fact]
     public void StorageOptions_Validation_ValidS3_BindsAllValues()
     {

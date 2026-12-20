@@ -95,7 +95,7 @@ public sealed class DocumentPersistenceTests(SqlServerFixture fixture)
                 "SELECT filter_definition AS [Value] FROM sys.indexes WHERE name = {0} AND is_unique = 1",
                 DocumentVersionConfiguration.ActiveHashIndexName)
             .SingleAsync();
-        Assert.Equal("([Status]=(2) AND [Sha256] IS NOT NULL)", filter);
+        Assert.Equal("(([Status] IN ((2), (3), (4))) AND [Sha256] IS NOT NULL)", filter);
         Assert.Equal(1, await db.Database.SqlQueryRaw<int>(
             "SELECT COUNT(*) AS [Value] FROM sys.indexes WHERE name = 'IX_DocumentVersions_DocumentId_VersionNumber' AND is_unique = 1").SingleAsync());
     }
@@ -185,6 +185,45 @@ public sealed class DocumentPersistenceTests(SqlServerFixture fixture)
             await db.SaveChangesAsync(CancellationToken.None);
         });
         await SaveNewAsync(sp, NewDocument(kb.Id, "Reupload", HashA, out _));
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task ActiveHashIndex_RejectsSecondVersionWithSameHash_WhenExistingIsProcessingOrIndexed(int status)
+    {
+        await using var sp = await MigratedAsync();
+        var kb = await AddKnowledgeBaseAsync(sp);
+        await SaveNewAsync(sp, NewDocument(kb.Id, "First", HashA, out var first));
+        await SetStatusAsync(sp, first.Id, status);
+
+        await InScopeAsync(sp, async (db, unused) =>
+        {
+            db.Add(NewDocument(kb.Id, "Second", HashA, out _));
+            var ex = await Assert.ThrowsAsync<ConflictException>(() => db.SaveChangesAsync(CancellationToken.None));
+            Assert.Equal(AppDbContext.DuplicateDocumentContentMessage, ex.Message);
+        });
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    public async Task ActiveHashIndex_AllowsSameHash_WhenExistingIsFailedOrDeleting(int status)
+    {
+        await using var sp = await MigratedAsync();
+        var kb = await AddKnowledgeBaseAsync(sp);
+        await SaveNewAsync(sp, NewDocument(kb.Id, "First", HashA, out var first));
+        await SetStatusAsync(sp, first.Id, status);
+
+        await SaveNewAsync(sp, NewDocument(kb.Id, "Second", HashA, out _));
+    }
+
+    private static async Task SetStatusAsync(IServiceProvider sp, Guid versionId, int status)
+    {
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await db.Database.ExecuteSqlRawAsync(
+            "UPDATE DocumentVersions SET Status = {0} WHERE Id = {1}", status, versionId));
     }
 
     [Fact]

@@ -162,13 +162,17 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   failed upload deletes its partial object. The API refuses to start without `Storage` configuration.
 - **Residual risks (documented, not mitigated in Phase 3)**: no antivirus (`IFileScanner` is a no-op extension point);
   a valid-looking PDF or DOCX can still carry active content or exploit a downstream parser (Phase 4 must parse in a
-  sandbox with limits); a zip entry may declare sizes that differ from the real ones, which is why entries are never fully
-  inflated here; stored objects are not encrypted by the application (use disk encryption or S3 SSE, which the S3 adapter
+  sandbox with limits). A zip entry may declare sizes that differ from the real ones, so declared sizes are only a
+  pre-filter: every entry read goes through `ZipEntryReader.OpenBounded`, which counts the bytes really inflated and throws
+  `InflatedSizeLimitException` (an `IOException`) past the cap (the upload sniff caps at 64 KiB; Phase 4 extraction uses
+  the same reader). Stored objects are not encrypted by the application (use disk encryption or S3 SSE, which the S3 adapter
   requests with `AES256`).
 - **S3**: credentials come only from the SDK default chain (never configuration or git); bucket-level Block Public Access
   and ACL-disabled ownership are deployment responsibilities.
 - **Purge**: runs as a system identity (no user, no ACL) in the Worker, idempotent, continues past individual failures and
-  logs only counts.
+  logs only counts. Each run also sweeps leftover spool files (`SpoolFileSweeper`): `rag-*.tmp` in the temp directory and,
+  for Local storage, `*.tmp` under the storage root, only when older than `Storage:TempSweepAgeMinutes` (default 60); locked
+  files are skipped and stored objects (no `.tmp` extension) are never touched.
 
 ## Known trade-offs and deferred items
 

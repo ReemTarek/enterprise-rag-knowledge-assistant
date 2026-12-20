@@ -16,6 +16,7 @@ public static class WorkerRegistration
         services.AddPersistence(configuration);
         services.AddDocumentStorage(configuration);
         services.AddScoped<PurgeDeletedDocumentsHandler>();
+        services.AddSingleton<EnterpriseRag.Infrastructure.Storage.SpoolFileSweeper>();
         services.AddSingleton<DocumentPurgeService>();
         services.AddHostedService(sp => sp.GetRequiredService<DocumentPurgeService>());
         return services;

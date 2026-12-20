@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216172245_AddDocuments";
+    public override string LastMigrationId => "20261220154527_WidenActiveHashIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -192,7 +192,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("KnowledgeBaseId", "Sha256")
                     .IsUnique()
                     .HasDatabaseName("IX_DocumentVersions_KnowledgeBaseId_Sha256")
-                    .HasFilter("[Status] = 2 AND [Sha256] IS NOT NULL");
+                    .HasFilter("[Status] IN (2, 3, 4) AND [Sha256] IS NOT NULL");
 
                 b.ToTable("DocumentVersions");
             });

@@ -30,6 +30,10 @@ public sealed class StorageOptions : IValidatableObject
     [Range(1, 24 * 60)]
     public int PurgeIntervalMinutes { get; set; } = 10;
 
+    /// <summary>Leftover spool files (<c>rag-*.tmp</c>, Local <c>*.tmp</c>) older than this are swept by the Worker.</summary>
+    [Range(1, 7 * 24 * 60)]
+    public int TempSweepAgeMinutes { get; set; } = 60;
+
     public bool IsLocal => string.Equals(Provider, LocalProvider, StringComparison.OrdinalIgnoreCase);
 
     public bool IsS3 => string.Equals(Provider, S3Provider, StringComparison.OrdinalIgnoreCase);
