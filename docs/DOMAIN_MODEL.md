@@ -52,6 +52,11 @@ so a higher role includes the rights of lower ones. The authorization rule lives
 
 `Action`, `ActorId`, `TargetType`, `TargetId`, `OccurredAt`, `DetailsJson`. Append-only: persistence rejects updates and deletes.
 
+## IndexConfiguration (`AuditableEntity`) and DocumentChunk (`Entity`) (Phase 4)
+
+`IndexConfiguration` is one embedding model + dimensions + chunking recipe and the vector collection holding its points (`CollectionName`). `Status` is Building, Active or Retired; legal transitions: Building to Active, Active to Retired, Building to Retired (`Activate`, `Retire`). A collection never holds two models or dimensions: a model change is a second (Building) configuration, switched in atomically. `IndexConfigurationService.GetActiveAsync` throws `IndexMismatchException` when no Active exists or the configured model or dimensions differ from it, and is called on every ingest and query.
+`DocumentChunk` is chunk metadata only (version, index configuration, index, token count, pages, heading, SHA-256 of the text); the text is never stored in SQL.
+
 ## Application-level exception semantics
 
 | Exception | HTTP | Use |

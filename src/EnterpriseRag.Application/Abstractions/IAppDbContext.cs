@@ -1,6 +1,7 @@
 using EnterpriseRag.Domain.Audit;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
+using EnterpriseRag.Domain.Indexing;
 using EnterpriseRag.Domain.KnowledgeBases;
 
 namespace EnterpriseRag.Application.Abstractions;
@@ -32,6 +33,18 @@ public interface IAppDbContext
     /// system purge only — never use it to serve a user request.
     /// </summary>
     IQueryable<Document> AllDocuments { get; }
+
+    /// <summary>Embedding model / dimension / chunking recipes and their vector collections (at most one Active, one Building).</summary>
+    IQueryable<IndexConfiguration> IndexConfigurations { get; }
+
+    /// <summary>Chunk metadata (no text): which version produced which chunk under which index configuration.</summary>
+    IQueryable<DocumentChunk> DocumentChunks { get; }
+
+    /// <summary>
+    /// Deletes, immediately and without tracking, the chunk rows of one version under one index configuration (a retry or
+    /// rebuild of that version). Returns the number of rows deleted. Other versions and other configurations are untouched.
+    /// </summary>
+    Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct);
 
     void Add<T>(T entity) where T : class;
 

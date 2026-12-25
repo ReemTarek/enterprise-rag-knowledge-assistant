@@ -1,5 +1,6 @@
 using EnterpriseRag.Application.Auth;
 using EnterpriseRag.Application.Documents;
+using EnterpriseRag.Application.Indexing;
 using EnterpriseRag.Application.KnowledgeBases;
 using EnterpriseRag.Application.Security;
 using EnterpriseRag.Application.Users;
@@ -49,6 +50,10 @@ public static class DependencyInjection
         services.AddScoped<RenameDocumentHandler>();
         services.AddScoped<DeleteDocumentHandler>();
         services.AddScoped<PurgeDeletedDocumentsHandler>();
+
+        // Needs OllamaOptions (AddOllamaAi), RagOptions and IVectorStore (AddQdrantVectorStore) in the host: resolved only by the
+        // hosts that index or query (the API answer endpoint and the Worker), not at startup.
+        services.AddScoped<IndexConfigurationService>();
         return services;
     }
 }

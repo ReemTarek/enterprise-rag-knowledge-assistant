@@ -55,3 +55,7 @@ uses). Phase 3 filtered on Uploaded only, which would have let the same bytes in
 Processing/Indexed. Failed, Deleting and Deleted versions leave the index, so the content can be uploaded again. The
 migration only drops and recreates the index (no data change; existing data cannot violate the wider filter unless a
 duplicate was already stored under a status the old filter ignored, in which case the migration fails loudly).
+
+## IndexConfigurations and DocumentChunks (Phase 4, migration `AddIndexConfigurationAndChunks`)
+`IndexConfigurations`: `EmbeddingModel`, `Dimensions`, `CollectionName` (unique, `chunks-{slug(model)}-{dimensions}-{8 hex}`), `ChunkSize`, `ChunkOverlap`, `Status` (0 Building, 1 Active, 2 Retired), `ActivatedAt`, audit columns. Two filtered unique indexes on `Status` (`UX_IndexConfigurations_SingleActive` where `[Status] = 1`, `UX_IndexConfigurations_SingleBuilding` where `[Status] = 0`) allow one Active and one Building configuration; a second one is a unique-key violation surfaced as `ConflictException`. Any number may be Retired.
+`DocumentChunks`: metadata only, never text (`KnowledgeBaseId`, `DocumentId`, `VersionId`, `IndexConfigurationId`, `ChunkIndex`, `TokenCount`, `PageStart`, `PageEnd`, `Heading`, `TextSha256`). Unique `(VersionId, IndexConfigurationId, ChunkIndex)` so a retry or rebuild overwrites; the FK to `DocumentVersions` cascades (purge removes chunks), the FK to `IndexConfigurations` is restrict. `IAppDbContext.RemoveChunksOfVersionAsync` deletes the rows of one version under one configuration (`ExecuteDelete`).
