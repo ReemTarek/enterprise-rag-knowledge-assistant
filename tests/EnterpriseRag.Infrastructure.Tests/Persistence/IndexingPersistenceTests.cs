@@ -3,6 +3,7 @@ using EnterpriseRag.Application.Common;
 using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.Indexing;
 using EnterpriseRag.Application.Tests.Fakes;
+using EnterpriseRag.Domain.Audit;
 using EnterpriseRag.Domain.Common;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
@@ -257,6 +258,72 @@ public sealed class IndexingPersistenceTests(SqlServerFixture fixture)
         Assert.Single(results.Select(r => r.Id).Distinct());
         await InScopeAsync(sp, async (db, query, _) =>
             Assert.Equal(1, await query.CountAsync(db.IndexConfigurations.Where(c => c.Status == IndexConfigurationStatus.Active), CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task EnsureActive_WhenARivalInsertsTheActiveRowJustBeforeTheSave_UsesTheRivalsConfiguration()
+    {
+        await using var sp = await MigratedAsync();
+        var vectors = new InMemoryVectorStore();
+        var ollama = new OllamaOptions { EmbeddingModel = "bge-m3", EmbeddingDimensions = 1024 };
+        var rival = NewConfig(IndexConfigurationStatus.Active);
+
+        ActiveIndex loser;
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            // FindActive has already returned null when SaveChanges runs: the rival commits in between (deterministic race).
+            var racing = new RivalInsertingDbContext(
+                scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
+                () => SaveAsync(sp, rival));
+            var service = new IndexConfigurationService(racing, scope.ServiceProvider.GetRequiredService<IAsyncQueryExecutor>(), vectors,
+                ollama, new RagOptions(), new FakeDateTimeProvider(FixedNow), scope.ServiceProvider.GetRequiredService<IAuditLogger>());
+            loser = await service.EnsureActiveAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(rival.Id, loser.Id);
+        Assert.Equal(rival.CollectionName, loser.Collection);
+        ActiveIndex later = default!;
+        await InScopeAsync(sp, async (_, _, scope) => later = await Service(scope, vectors, ollama).EnsureActiveAsync(CancellationToken.None));
+        Assert.Equal(rival.Id, later.Id);
+        await InScopeAsync(sp, async (db, query, _) =>
+            Assert.Equal(1, await query.CountAsync(db.IndexConfigurations.Where(c => c.Status == IndexConfigurationStatus.Active), CancellationToken.None)));
+    }
+
+    /// <summary>Delegating context that runs a callback once, just before the first save (used to force a write race).</summary>
+    private sealed class RivalInsertingDbContext(IAppDbContext inner, Func<Task> beforeFirstSave) : IAppDbContext
+    {
+        private bool _fired;
+
+        public IQueryable<User> Users => inner.Users;
+        public IQueryable<KnowledgeBase> KnowledgeBases => inner.KnowledgeBases;
+        public IQueryable<RefreshToken> RefreshTokens => inner.RefreshTokens;
+        public IQueryable<AuditLog> AuditLogs => inner.AuditLogs;
+        public IQueryable<Document> Documents => inner.Documents;
+        public IQueryable<Document> AllDocuments => inner.AllDocuments;
+        public IQueryable<IndexConfiguration> IndexConfigurations => inner.IndexConfigurations;
+        public IQueryable<DocumentChunk> DocumentChunks => inner.DocumentChunks;
+
+        public Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
+            inner.RemoveChunksOfVersionAsync(versionId, indexConfigurationId, ct);
+
+        public void Add<T>(T entity) where T : class => inner.Add(entity);
+
+        public void Remove<T>(T entity) where T : class => inner.Remove(entity);
+
+        public void SetExpectedRowVersion(KnowledgeBase knowledgeBase, byte[] rowVersion) => inner.SetExpectedRowVersion(knowledgeBase, rowVersion);
+
+        public void SetExpectedRowVersion(Document document, byte[] rowVersion) => inner.SetExpectedRowVersion(document, rowVersion);
+
+        public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
+        {
+            if (!_fired)
+            {
+                _fired = true;
+                await beforeFirstSave();
+            }
+
+            return await inner.SaveChangesAsync(cancellationToken);
+        }
     }
 
     [Fact]

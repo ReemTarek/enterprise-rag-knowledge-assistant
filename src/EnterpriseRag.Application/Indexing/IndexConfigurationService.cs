@@ -96,8 +96,10 @@ public sealed class IndexConfigurationService(
             throw new ConflictException("Only a Building index configuration can be activated.");
         }
 
-        // The old Active is loaded (tracked) first so its UPDATE precedes the new Active's in the same transaction: the
-        // filtered unique index (one Active) is checked per statement.
+        // Both rows change in ONE SaveChanges (one transaction). The filtered unique index (one Active) is checked per
+        // statement and EF does not know about it, so the statement order is not something this code controls (the
+        // Building row is in fact loaded first). Activate_OnRealSql_SwitchesTheActiveConfiguration_InOneSave pins that the
+        // switch succeeds on real SQL; if a provider upgrade changed the order, that test fails.
         var previous = await FindActiveAsync(ct);
         previous?.Retire();
         building.Activate(clock.UtcNow);
