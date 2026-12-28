@@ -19,7 +19,7 @@ public sealed record ReconcileResult(int VersionsCleaned, int Failures);
 /// <item>failed versions that wait for a retry: switched inactive (a crash after activation must not leave them queryable); kept for the retry;</item>
 /// <item>older versions superseded by the document's indexed version, and deleting/deleted versions: deleted with their chunk rows;</item>
 /// <item>every version of a soft-deleted document: deleted with its chunk rows (the purge repeats this after the grace window);</item>
-/// <item>the collection of a recently retired index configuration whose delete failed: deleted again.</item>
+/// <item>the collection of ANY retired index configuration that still exists (its delete failed or never ran): deleted again, however long ago it was retired.</item>
 /// </list>
 /// Versions being processed, the document's indexed version and never-processed versions are never touched. An outage
 /// ends the pass (counted as a failure); the next pass repeats the work. Everything is idempotent. Retrieval does not rely
@@ -72,14 +72,17 @@ public sealed class ReconcileVectorsHandler(
                 }
             }
 
+            // EVERY retired configuration whose collection still exists, however old: a collection holds document text, and the
+            // delete after retiring may have failed (outage) without anything else ever retrying it.
             var retired = await query.ToListAsync(
-                db.IndexConfigurations
-                    .Where(c => c.Status == IndexConfigurationStatus.Retired && c.UpdatedAt != null && c.UpdatedAt >= cutoff)
-                    .Select(c => c.CollectionName),
-                ct);
+                db.IndexConfigurations.Where(c => c.Status == IndexConfigurationStatus.Retired).Select(c => c.CollectionName), ct);
             foreach (var collection in retired)
             {
-                await vectors.DeleteCollectionAsync(collection, ct);
+                ct.ThrowIfCancellationRequested();
+                if (await vectors.GetCollectionAsync(collection, ct) is not null)
+                {
+                    await vectors.DeleteCollectionAsync(collection, ct);
+                }
             }
         }
         catch (Exception ex) when (ex is DependencyUnavailableException or InvalidOperationException)

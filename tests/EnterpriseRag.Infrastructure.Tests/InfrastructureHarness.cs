@@ -40,6 +40,7 @@ public static class InfrastructureHarness
         services.AddLogging();
         services.AddInfrastructure(configuration);
         services.AddApplication();
+        services.AddIndexing(); // the harness resolves the Worker-only handlers too
         services.AddSingleton(clock);
         services.AddScoped<ICurrentUserService>(_ => new FakeCurrentUser(currentUserId));
         return services.BuildServiceProvider(validateScopes: true);

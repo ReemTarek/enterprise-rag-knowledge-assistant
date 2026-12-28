@@ -35,7 +35,7 @@ public sealed class RebuildIndexTests
     private IndexDocumentVersionHandler Indexer() =>
         new(_h.Db, _h.Query, Indexes(), _processor, _embeddings, _vectors, _h.Storage, _rag, _ingestion, _h.Clock, _h.Audit);
 
-    private RebuildIndexHandler Rebuild() => new(_h.Db, _h.Query, Indexes(), Indexer(), _vectors, _ollama);
+    private RebuildIndexHandler Rebuild() => new(_h.Db, _h.Query, Indexes(), Indexer(), _vectors, _ollama, _h.Audit);
 
     private Document Doc(Guid id) => _h.Db.AllDocuments.Single(d => d.Id == id);
 
@@ -198,25 +198,148 @@ public sealed class RebuildIndexTests
     }
 
     [Fact]
-    public async Task Rebuild_SkipsDeletedDocuments_AndFailsWithoutActivatingWhenASourceFileIsGone()
+    public async Task Rebuild_SkipsDeletedDocuments()
     {
         var kept = await IndexedDocAsync("Kept");
         var deleted = await IndexedDocAsync("Deleted");
         Doc(deleted.Id).Delete(_h.Clock.UtcNow);
         await _h.Db.SaveChangesAsync(CancellationToken.None);
-
         SwitchToModelB();
 
         Assert.True(await Rebuild().HandleAsync(CancellationToken.None));
-        var points = _store.Snapshot(Active().CollectionName);
-        Assert.All(points, p => Assert.Equal(kept.Id, p.Payload.DocumentId));
 
-        // A source file that vanished makes the next rebuild fail instead of activating a partial index.
+        Assert.All(_store.Snapshot(Active().CollectionName), p => Assert.Equal(kept.Id, p.Payload.DocumentId));
+    }
+
+    [Fact]
+    public async Task Rebuild_VanishedSourceFile_IsSkippedAndFlagged_WhileTheOtherDocumentsAreRebuiltAndActivated()
+    {
+        var first = await IndexedDocAsync("First");
+        var gone = await IndexedDocAsync("Gone");
+        var last = await IndexedDocAsync("Last");
+        var goneVersion = gone.Versions.Single();
+        _h.Storage.Objects.Remove(goneVersion.StorageKey); // the file of one document vanished from object storage
+        var old = Active();
+        SwitchToModelB();
+        var handler = Rebuild();
+
+        var activated = await handler.HandleAsync(CancellationToken.None);
+
+        Assert.True(activated);
+        Assert.False(handler.Pending);
+        Assert.Null(handler.LastFailureCode);
+        Assert.Equal(1, handler.SkippedSources);
+        var fresh = Active();
+        Assert.NotEqual(old.Id, fresh.Id);
+        var points = _store.Snapshot(fresh.CollectionName);
+        Assert.Equal(new[] { first.Id, last.Id }.Order().ToArray(), points.Select(p => p.Payload.DocumentId).Distinct().Order().ToArray());
+        Assert.DoesNotContain(points, p => p.Payload.DocumentId == gone.Id); // nothing of the vanished document is answerable from the new collection
+        // SQL: the vanished version is Failed with a stable terminal code, it is not Indexed any more and owns no chunk rows of the new index.
+        var flagged = Doc(gone.Id).Versions.Single();
+        Assert.Equal(DocumentVersionStatus.Failed, flagged.Status);
+        Assert.Equal(FailureReasonCodes.ExtractionFailed, flagged.ErrorCode);
+        Assert.Null(flagged.NextAttemptAt);
+        Assert.False(FailureReasonCodes.IsTransient(flagged.ErrorCode!)); // the claim loop never offers it again
+        Assert.Empty(_h.Db.DocumentChunks.Where(c => c.VersionId == goneVersion.Id && c.IndexConfigurationId == fresh.Id));
+        // The versions that were rebuilt are validated and moved to the new configuration.
+        foreach (var doc in new[] { first, last })
+        {
+            var version = Doc(doc.Id).Versions.Single();
+            Assert.Equal((DocumentVersionStatus.Indexed, fresh.Id), (version.Status, version.IndexConfigurationId));
+            Assert.Equal(version.ChunkCount, _store.Snapshot(fresh.CollectionName).Count(p => p.Payload.VersionId == version.Id));
+        }
+
+        // Audit: ids and the code only.
+        var entry = Assert.Single(_h.Audit.Entries, e => e.Action == "index.rebuild_source_skipped");
+        Assert.Equal(gone.Id.ToString(), entry.TargetId);
+        Assert.Contains(goneVersion.Id.ToString(), entry.DetailsJson);
+        Assert.Contains(FailureReasonCodes.ExtractionFailed, entry.DetailsJson);
+        Assert.DoesNotContain("Gone", entry.DetailsJson!);
+    }
+
+    [Fact]
+    public async Task Rebuild_AfterASkippedSource_NextRebuildIgnoresTheFailedVersion_AndStillActivates()
+    {
+        await IndexedDocAsync("First");
+        var gone = await IndexedDocAsync("Gone");
+        _h.Storage.Objects.Remove(gone.Versions.Single().StorageKey);
+        SwitchToModelB();
+        Assert.True(await Rebuild().HandleAsync(CancellationToken.None));
         _ollama.EmbeddingModel = "model-c";
         _embeddings = new FakeEmbeddingService(8, "model-c");
-        _h.Storage.Objects.Remove(kept.Versions.Single().StorageKey);
-        Assert.False(await Rebuild().HandleAsync(CancellationToken.None));
-        Assert.Equal("model-b", Active().EmbeddingModel);
+
+        var again = Rebuild();
+        Assert.True(await again.HandleAsync(CancellationToken.None));
+
+        Assert.Equal(0, again.SkippedSources); // already flagged: not Indexed, so not a source
+        Assert.Equal("model-c", Active().EmbeddingModel);
+    }
+
+    [Fact]
+    public async Task Rebuild_ATerminalExtractionFailure_IsSkippedToo_NotJustAMissingFile()
+    {
+        await IndexedDocAsync("First");
+        var broken = await IndexedDocAsync("Broken");
+        SwitchToModelB();
+        var calls = 0;
+        _processor.DuringExtraction = () =>
+        {
+            if (++calls == 2)
+            {
+                _processor.FailWith = new DocumentProcessingException(FailureReasonCodes.NoText);
+            }
+            else
+            {
+                _processor.FailWith = null;
+            }
+        };
+
+        var handler = Rebuild();
+        Assert.True(await handler.HandleAsync(CancellationToken.None));
+
+        Assert.Equal(1, handler.SkippedSources);
+        var version = Doc(broken.Id).Versions.Single();
+        Assert.Equal((DocumentVersionStatus.Failed, FailureReasonCodes.NoText), (version.Status, version.ErrorCode));
+    }
+
+    [Fact]
+    public async Task Rebuild_TransientFailureOnASource_DoesNotActivate_AndKeepsEverythingIndexed()
+    {
+        var doc = await IndexedDocAsync("Handbook");
+        var old = Active();
+        SwitchToModelB();
+        _embeddings.FailWith = new DependencyUnavailableException(FailureReasonCodes.EmbeddingUnavailable);
+        var handler = Rebuild();
+
+        var activated = await handler.HandleAsync(CancellationToken.None);
+
+        Assert.False(activated);
+        Assert.True(handler.Pending); // the loop keeps claiming nothing and retries
+        Assert.Equal(FailureReasonCodes.EmbeddingUnavailable, handler.LastFailureCode);
+        Assert.Equal(old.Id, Active().Id);
+        Assert.Equal(DocumentVersionStatus.Indexed, Doc(doc.Id).Versions.Single().Status); // a transient failure never flags a document
+        Assert.DoesNotContain(_h.Audit.Entries, e => e.Action == "index.rebuild_source_skipped");
+    }
+
+    [Fact]
+    public async Task Rebuild_SameModelNameWithDifferentDimensions_IsARebuild()
+    {
+        var doc = await IndexedDocAsync("Handbook");
+        var old = Active();
+        _ollama.EmbeddingDimensions = 8; // the model name did not change, only the dimensions (a different variant of the model)
+        _embeddings = new FakeEmbeddingService(8, "model-a");
+
+        var activated = await Rebuild().HandleAsync(CancellationToken.None);
+
+        Assert.True(activated);
+        var fresh = Active();
+        Assert.NotEqual(old.Id, fresh.Id);
+        Assert.NotEqual(old.CollectionName, fresh.CollectionName);
+        Assert.Equal(("model-a", 8), (fresh.EmbeddingModel, fresh.Dimensions));
+        Assert.All(_store.Snapshot(fresh.CollectionName), p => Assert.Equal(8, p.Vector.Length));
+        Assert.Equal(IndexConfigurationStatus.Retired, _h.Db.IndexConfigurations.Single(c => c.Id == old.Id).Status);
+        Assert.Null(await _store.GetCollectionAsync(old.CollectionName, CancellationToken.None));
+        Assert.Equal(fresh.Id, Doc(doc.Id).Versions.Single().IndexConfigurationId);
     }
 
     [Fact]

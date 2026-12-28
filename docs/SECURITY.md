@@ -225,9 +225,16 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   soft-deleted document within minutes (`ReconcileVectorsHandler`, inside the recent-activity window); the purge removes them
   for good after `Storage:PurgeGraceMinutes` together with the stored objects and the rows.
 - **Purge order and outage behaviour.** For every document older than the grace window (and every document of a knowledge base
-  soft-deleted longer than that): vectors in EVERY non-Retired collection (Active and Building) -> `DocumentChunk` rows (the
-  `Heading` column is document content) -> stored objects -> document and version rows. If the vector store is unavailable the
-  document keeps its rows and objects and is retried at the next run: nothing is orphaned and no vector outlives its document. Counts
+  soft-deleted longer than that): vectors in EVERY non-Retired collection (Active and Building) and in any Retired collection that
+  still exists -> `DocumentChunk` rows (the `Heading` column is document content) -> stored objects -> document and version rows. If
+  the vector store is unavailable the document keeps its rows and objects and is retried at the next run, so a document is never
+  purged while its vectors may remain. A retired collection holds document text until it is deleted: `RetireAsync` marks the
+  configuration Retired (an activation already did, in the same save that switched the Active one) and THEN deletes the collection,
+  so a failed delete leaves a Retired configuration with a live collection. The reconcile pass therefore deletes the collection of
+  EVERY Retired configuration whose collection still exists, however long ago it was retired (no time window), and the purge
+  removes a purged document's vectors from such a collection too (tests: `Retire_WhenTheCollectionDeleteFails_...`,
+  `Purge_AlsoRemovesVectorsFromARetiredCollection...`). Residual window: from a failed delete until the next reconcile pass
+  (default 10 minutes while the vector store is reachable; while it is down the text stays in it, as it does in any outage). Counts
   only in logs; audit carries the document id.
 - **Replace.** The old version stays the answer source until the new version is Indexed. Vectors are activated just before the SQL
   pointer moves, only when the pointer will move (a superseded older version never activates), and every failure path switches the
@@ -237,8 +244,12 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
 - **Model change and lost collection (rebuild).** `RebuildIndexHandler` builds a new collection for the live embedding model, never
   adding vectors of another model to an existing collection, validates it per version, then switches configurations in one SQL
   save and retires the old collection. While it runs, and until it succeeds, queries and new ingests are refused as an index
-  mismatch (trade-off: no answers during a model change; the Worker claims nothing). A source file that has vanished makes the
-  rebuild fail without activating (an operator must restore the file or delete the document); that is logged with a code only.
+  mismatch (trade-off: no answers during a model change; the Worker claims nothing). A source that can never be rebuilt (file
+  gone or unreadable, no text, permanent error) does not block the rest: its version is set to `Failed` with the stable code
+  (`extraction_failed`, `no_text`, `processing_error`; not retried), the document stops being answerable (retrieval needs an
+  `Indexed` version), none of its vectors are written to the new collection and the skip is audited as
+  `index.rebuild_source_skipped` (version id and code only). The vector-count validation covers the versions that were rebuilt.
+  Transient failures (embedding or vector store or database unavailable) still pause the rebuild, flag nothing and retry.
 - **Reconcile never needs SQL changes**, burns no attempts and treats a vector-store outage as "retry later". It assumes one Worker
   claims and reconciles (multiple workers need a lease: Phase 6).
 

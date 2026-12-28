@@ -49,11 +49,29 @@ public static class DependencyInjection
         services.AddScoped<DownloadDocumentVersionHandler>();
         services.AddScoped<RenameDocumentHandler>();
         services.AddScoped<DeleteDocumentHandler>();
-        services.AddScoped<PurgeDeletedDocumentsHandler>();
+        return services;
+    }
 
-        // Needs OllamaOptions (AddOllamaAi), RagOptions and IVectorStore (AddQdrantVectorStore) in the host: resolved only by the
-        // hosts that index or query (the API answer endpoint and the Worker), not at startup.
+    /// <summary>
+    /// The index configuration service. Needs <c>OllamaOptions</c> (<c>AddOllamaAi</c>), <c>RagOptions</c> and <c>IVectorStore</c>
+    /// (<c>AddQdrantVectorStore</c>) in the host, so it is registered only by hosts that have them (called by
+    /// <see cref="AddIndexing"/>, never by <see cref="AddApplication"/>: the container is validated
+    /// when the API starts in Development and must not contain anything it cannot build).
+    /// </summary>
+    public static IServiceCollection AddIndexConfiguration(this IServiceCollection services)
+    {
         services.AddScoped<IndexConfigurationService>();
+        return services;
+    }
+
+    /// <summary>
+    /// Worker-only handlers: indexing, rebuild, reconcile and purge (they write and delete vectors). Needs the AI, vector store,
+    /// extraction and storage registrations of the Worker host. Never call this from the API host.
+    /// </summary>
+    public static IServiceCollection AddIndexing(this IServiceCollection services)
+    {
+        services.AddIndexConfiguration();
+        services.AddScoped<PurgeDeletedDocumentsHandler>();
         services.AddScoped<IndexDocumentVersionHandler>();
         services.AddScoped<ReconcileVectorsHandler>();
         services.AddScoped<RebuildIndexHandler>();

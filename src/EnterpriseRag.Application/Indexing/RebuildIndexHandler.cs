@@ -1,4 +1,5 @@
 using EnterpriseRag.Application.Abstractions;
+using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Indexing;
 using EnterpriseRag.Shared.Options;
@@ -22,7 +23,8 @@ public sealed class RebuildIndexHandler(
     IndexConfigurationService indexes,
     IndexDocumentVersionHandler indexer,
     IVectorStore vectors,
-    OllamaOptions ollama)
+    OllamaOptions ollama,
+    IAuditLogger audit)
 {
     private sealed record Source(Guid KnowledgeBaseId, Guid DocumentId, Guid VersionId);
 
@@ -32,10 +34,14 @@ public sealed class RebuildIndexHandler(
     /// <summary>True when the last pass started or continued a build that is not finished: the caller must not recreate the Active collection or claim work.</summary>
     public bool Pending { get; private set; }
 
+    /// <summary>Sources skipped as terminally unrebuildable in the last pass.</summary>
+    public int SkippedSources { get; private set; }
+
     /// <summary>Returns true when it activated a new configuration; false when nothing was needed or the rebuild is not finished yet.</summary>
     public async Task<bool> HandleAsync(CancellationToken ct)
     {
         LastFailureCode = null;
+        SkippedSources = 0;
         Pending = false;
         var active = await query.FirstOrDefaultAsync(db.IndexConfigurations.Where(c => c.Status == IndexConfigurationStatus.Active), ct);
         if (active is null)
@@ -85,9 +91,24 @@ public sealed class RebuildIndexHandler(
                     continue;
                 }
 
-                if (await indexer.ReindexAsync(source.KnowledgeBaseId, source.DocumentId, source.VersionId, target, ct) > 0)
+                try
                 {
-                    done.Add(source);
+                    if (await indexer.ReindexAsync(source.KnowledgeBaseId, source.DocumentId, source.VersionId, target, ct) > 0)
+                    {
+                        done.Add(source);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+                {
+                    var code = IndexDocumentVersionHandler.Classify(ex);
+                    if (FailureReasonCodes.IsTransient(code))
+                    {
+                        LastFailureCode = code; // an outage: pause and retry the whole pass later, nothing is flagged
+                        return false;
+                    }
+
+                    // Terminal for this one source (file gone or unreadable, no text, permanent error): it must not block the rest.
+                    await SkipSourceAsync(source, target, code, ct);
                 }
             }
 
@@ -125,6 +146,38 @@ public sealed class RebuildIndexHandler(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// A source that can never be rebuilt. Its version ends <c>Failed</c> with the stable code (not transient, so the claim loop never
+    /// offers it again) and the document is no longer answerable: retrieval needs the indexed version to be <c>Indexed</c>, and the
+    /// new collection holds none of its points (the partial ones written by this pass are removed; the old collection is deleted
+    /// when it is retired, and until then SQL already refuses it). It is flagged BEFORE activation: the failure is deterministic, so
+    /// a later transient failure of the pass loses nothing, and there is no window where an activated index misses an "Indexed"
+    /// version. The audit entry carries ids and the code only.
+    /// </summary>
+    private async Task SkipSourceAsync(Source source, ActiveIndex target, string code, CancellationToken ct)
+    {
+        var document = await query.FirstOrDefaultAsync(db.Documents.Where(d => d.Id == source.DocumentId), ct);
+        if (document?.Versions.FirstOrDefault(v => v.Id == source.VersionId) is { Status: DocumentVersionStatus.Indexed })
+        {
+            document.FailIndexedVersion(source.VersionId, code);
+            await db.SaveChangesAsync(ct);
+        }
+
+        try
+        {
+            await vectors.DeleteByVersionAsync(target.Collection, source.VersionId, ct);
+            await db.RemoveChunksOfVersionAsync(source.VersionId, target.Id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+        {
+            // Partial points of a skipped source are inactive to nobody: the Building collection is not queried, and it is deleted if never activated.
+        }
+
+        SkippedSources++;
+        await audit.LogAsync("index.rebuild_source_skipped", AuditTargets.Document, source.DocumentId.ToString(),
+            new { source.VersionId, Code = code }, ct);
     }
 
     private bool Matches(IndexConfiguration config) =>

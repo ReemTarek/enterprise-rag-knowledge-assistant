@@ -250,4 +250,39 @@ public class DocumentIndexingTests
         var uploaded = AddUploaded(doc);
         Assert.Throws<DomainException>(() => doc.MarkVersionReindexed(uploaded.Id, next));
     }
+
+    [Fact]
+    public void FailIndexedVersion_FromIndexed_FailsTerminally_WithoutARetry()
+    {
+        var doc = NewDoc();
+        var v = AddProcessing(doc);
+        doc.MarkVersionIndexed(v.Id, ConfigId, 3);
+
+        doc.FailIndexedVersion(v.Id, "extraction_failed");
+
+        Assert.Equal(DocumentVersionStatus.Failed, v.Status);
+        Assert.Equal("extraction_failed", v.ErrorCode);
+        Assert.Null(v.NextAttemptAt);
+    }
+
+    [Theory]
+    [InlineData("Uploaded")]
+    [InlineData("Processing")]
+    public void FailIndexedVersion_FromAnythingButIndexed_Throws(string state)
+    {
+        var doc = NewDoc();
+        var v = state == "Uploaded" ? AddUploaded(doc) : AddProcessing(doc);
+
+        Assert.Throws<DomainException>(() => doc.FailIndexedVersion(v.Id, "extraction_failed"));
+    }
+
+    [Fact]
+    public void FailIndexedVersion_RejectsAnUnsafeCode()
+    {
+        var doc = NewDoc();
+        var v = AddProcessing(doc);
+        doc.MarkVersionIndexed(v.Id, ConfigId, 3);
+
+        Assert.Throws<DomainException>(() => doc.FailIndexedVersion(v.Id, "Bad Code!"));
+    }
 }

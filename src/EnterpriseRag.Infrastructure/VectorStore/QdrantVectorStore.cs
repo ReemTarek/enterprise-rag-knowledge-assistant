@@ -93,7 +93,9 @@ public sealed class QdrantVectorStore(HttpClient http, QdrantOptions options, IL
             throw new InvalidOperationException("vector_collection_mismatch"); // named or unexpected vector layout: not ours
         }
 
-        var count = await CountAsync(collection, null, ct);
+        // points_count of the collection info: no whole-collection scan (this runs about once a minute in the worker loop).
+        // Qdrant documents it as approximate while segments optimize; nothing in the product depends on its exactness (CountByVersion is exact).
+        var count = Member(reply.Body!.RootElement, "result", "points_count") is { ValueKind: JsonValueKind.Number } pc && pc.TryGetInt64(out var n) ? n : 0L;
         return new VectorCollectionInfo(size.GetInt32(), distance.GetString() ?? string.Empty, count);
     }
 

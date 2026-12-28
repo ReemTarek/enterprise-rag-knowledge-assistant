@@ -176,6 +176,22 @@ public partial class Document : SoftDeletableEntity
     public void MarkVersionReindexed(Guid versionId, Guid indexConfigurationId) =>
         Find(versionId).MoveToIndexConfiguration(indexConfigurationId);
 
+    /// <summary>
+    /// Indexed to Failed with a terminal reason: a model-change rebuild could not re-embed this version (its file is gone,
+    /// unreadable or has no text any more), so it must not stay answerable from an index that does not contain it and must not be
+    /// claimed again. The document's indexed pointer is left as it is: it no longer names an Indexed version, which retrieval
+    /// treats as "nothing to answer from".
+    /// </summary>
+    public void FailIndexedVersion(Guid versionId, string reasonCode)
+    {
+        if (reasonCode is null || !ErrorCodeRegex().IsMatch(reasonCode))
+        {
+            throw new DomainException("Error code must be 1-64 characters of [a-z0-9_].");
+        }
+
+        Find(versionId).FailIndexed(reasonCode);
+    }
+
     /// <summary>Processing to Failed with a stable reason code; <paramref name="nextAttemptAt"/> null means no automatic retry.</summary>
     public void FailProcessing(Guid versionId, string reasonCode, DateTime? nextAttemptAt)
     {

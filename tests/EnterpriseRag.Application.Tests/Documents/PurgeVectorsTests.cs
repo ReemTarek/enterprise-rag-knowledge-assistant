@@ -153,4 +153,50 @@ public sealed class PurgeVectorsTests
         var remaining = Assert.Single(_h.VectorStore.Snapshot(_index.Collection));
         Assert.Equal(live.Id, remaining.Payload.DocumentId);
     }
+
+    [Fact]
+    public async Task Purge_AlsoRemovesVectorsFromARetiredCollectionWhoseDeleteNeverSucceeded()
+    {
+        await InitAsync();
+        var retired = IndexConfiguration.Create("old-model", 4, 700, 100, IndexConfigurationStatus.Building, _h.Clock.UtcNow);
+        retired.Retire();
+        _h.Db.Add(retired);
+        await _h.VectorStore.EnsureCollectionAsync(retired.CollectionName, 4, CancellationToken.None);
+        var doc = ExpiredDeletedDoc("Gone");
+        await WriteAsync(_index.Collection, doc);
+        await WriteAsync(retired.CollectionName, doc); // the old collection survived its retirement and holds the document's text
+
+        await _h.PurgeDeletedDocuments().HandleAsync(CancellationToken.None);
+
+        Assert.Empty(_h.VectorStore.Snapshot(retired.CollectionName));
+        Assert.Empty(_h.VectorStore.Snapshot(_index.Collection));
+    }
+
+    [Fact]
+    public async Task Purge_RetiredConfigurationWhoseCollectionIsAlreadyGone_IsNotAFailure()
+    {
+        await InitAsync();
+        var retired = IndexConfiguration.Create("old-model", 4, 700, 100, IndexConfigurationStatus.Building, _h.Clock.UtcNow);
+        retired.Retire();
+        _h.Db.Add(retired); // its collection was deleted properly
+        var doc = ExpiredDeletedDoc("Gone");
+
+        var result = await _h.PurgeDeletedDocuments().HandleAsync(CancellationToken.None);
+
+        Assert.Equal(0, result.Failures);
+        Assert.Equal(1, result.DocumentsPurged);
+    }
+
+    [Fact]
+    public async Task Purge_CountsOnlyStorageObjectsAsObjectsDeleted_NotVectorDeletions()
+    {
+        await InitAsync();
+        var doc = ExpiredDeletedDoc("Gone");
+        await WriteAsync(_index.Collection, doc);
+
+        var result = await _h.PurgeDeletedDocuments().HandleAsync(CancellationToken.None);
+
+        Assert.Equal(1, result.DocumentsPurged);
+        Assert.Equal(doc.Versions.Count, result.ObjectsDeleted); // the single stored file; the vector deletion is not an object
+    }
 }

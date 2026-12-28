@@ -220,4 +220,53 @@ public sealed class ReconcileVectorsTests
         Assert.Null(await _store.GetCollectionAsync(old.CollectionName, CancellationToken.None));
         Assert.NotNull(await _store.GetCollectionAsync(retired.CollectionName, CancellationToken.None)); // the active one stays
     }
+
+    [Fact]
+    public async Task Retire_WhenTheCollectionDeleteFails_LeavesTheCollectionFindable_AndReconcileDeletesItEvenAfterTheOrphanWindow()
+    {
+        await InitAsync();
+        var faulty = new FaultInjectingVectorStore(_store);
+        var indexes = new IndexConfigurationService(_h.Db, _h.Query, faulty, _ollama, _rag, _h.Clock, _h.Audit);
+        _ollama.EmbeddingModel = "next-model";
+        var building = await indexes.BeginRebuildAsync(CancellationToken.None);
+        faulty.Before = (op, _) =>
+        {
+            if (op == nameof(IVectorStore.DeleteCollectionAsync))
+            {
+                throw new DependencyUnavailableException(FailureReasonCodes.VectorStoreUnavailable);
+            }
+        };
+
+        await Assert.ThrowsAsync<DependencyUnavailableException>(() => indexes.RetireAsync(building.Id, CancellationToken.None));
+
+        Assert.Equal(IndexConfigurationStatus.Retired, _h.Db.IndexConfigurations.Single(c => c.Id == building.Id).Status);
+        Assert.NotNull(await _store.GetCollectionAsync(building.CollectionName, CancellationToken.None)); // text could still be in it
+        _h.Clock.Advance(TimeSpan.FromHours(_ingestion.OrphanWindowHours * 3)); // long past the 72 h window
+
+        await Handler().HandleAsync(CancellationToken.None);
+
+        Assert.Null(await _store.GetCollectionAsync(building.CollectionName, CancellationToken.None));
+        Assert.NotNull(await _store.GetCollectionAsync(_index.Collection, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reconcile_RetiredCollectionDeleteFailing_IsRetriedOnTheNextPass_ForeverNotJustFor72Hours()
+    {
+        await InitAsync();
+        var retired = IndexConfiguration.Create("old", 4, 700, 100, IndexConfigurationStatus.Building, _h.Clock.UtcNow);
+        retired.Retire();
+        _h.Db.Add(retired);
+        await _store.EnsureCollectionAsync(retired.CollectionName, 4, CancellationToken.None);
+        _h.Clock.Advance(TimeSpan.FromDays(40));
+        var faulty = new FaultInjectingVectorStore(_store) { Before = (op, _) => { if (op == nameof(IVectorStore.DeleteCollectionAsync)) { throw new DependencyUnavailableException(FailureReasonCodes.VectorStoreUnavailable); } } };
+
+        var down = await new ReconcileVectorsHandler(_h.Db, _h.Query, faulty, _ingestion, _h.Clock).HandleAsync(CancellationToken.None);
+        Assert.Equal(1, down.Failures);
+        Assert.NotNull(await _store.GetCollectionAsync(retired.CollectionName, CancellationToken.None));
+
+        _h.Clock.Advance(TimeSpan.FromDays(40));
+        await Handler().HandleAsync(CancellationToken.None);
+
+        Assert.Null(await _store.GetCollectionAsync(retired.CollectionName, CancellationToken.None));
+    }
 }

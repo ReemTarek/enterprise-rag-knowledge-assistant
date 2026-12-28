@@ -43,6 +43,7 @@ public static class WorkerRegistration
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IngestionOptions>, IngestionTimingValidator>();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<RagOptions>>().Value);
         services.AddApplication();
+        services.AddIndexing();
         services.AddSingleton<IngestionService>();
         services.AddHostedService(sp => sp.GetRequiredService<IngestionService>());
         return services;

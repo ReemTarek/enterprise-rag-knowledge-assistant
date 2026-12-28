@@ -183,6 +183,19 @@ public class DocumentVersion : AuditableEntity
         NextAttemptAt = null;
     }
 
+    internal void FailIndexed(string errorCode)
+    {
+        if (Status != DocumentVersionStatus.Indexed)
+        {
+            throw new DomainException("Only an indexed version can be failed after the fact.");
+        }
+
+        Status = DocumentVersionStatus.Failed;
+        ErrorCode = errorCode;
+        NextAttemptAt = null;
+        WarningCode = null;
+    }
+
     internal void MoveToIndexConfiguration(Guid indexConfigurationId)
     {
         if (Status != DocumentVersionStatus.Indexed || indexConfigurationId == Guid.Empty)
