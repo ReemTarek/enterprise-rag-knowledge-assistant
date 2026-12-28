@@ -194,10 +194,28 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   ports). A .NET timeout cannot kill a thread stuck inside a parser; it releases the job and the parser stops at the next
   page or paragraph check. A pathological single PDF page could therefore keep a thread busy until the container is restarted
   by the claim timeout and the stale sweep.
+- **Poison documents and stack overflow**: a malicious, deeply nested PDF can make PdfPig recurse until the stack overflows.
+  A `StackOverflowException` cannot be caught in .NET: it terminates the whole Worker process (every in-flight job with it),
+  and no `try`/`catch` or timeout helps. The mitigation is not in-process: (1) the Worker runs under the compose restart
+  policy (`unless-stopped`), so the process comes back; (2) the pipeline **increments and persists the attempt counter before
+  any parsing starts** (`SqlIngestionQueue.ClaimNextAsync` calls `StartProcessing` and saves, so `ProcessingAttempts` is
+  already incremented when extraction begins). A document that kills the process is found `Processing` and expired by the
+  stale sweep (`worker_lost`), and after `Ingestion:MaxAttempts` (default 3) it ends `Failed` and is never claimed again
+  instead of crash-looping forever. Cost: up to `MaxAttempts` Worker crashes per poison file, and other jobs in flight at that
+  moment are re-queued by the sweep after `ClaimTimeoutMinutes`. A memory limit is set on the Worker container (see
+  `docs/INFRASTRUCTURE.md`) so an allocation bomb is an out-of-memory kill of the container, not of the host.
+- **Supply chain**: PdfPig is trusted because of who publishes it and how it is used, not because of a NuGet reserved
+  prefix. The package id `PdfPig` is not under a reserved prefix; the evidence is the owners listed on nuget.org (PdfPig,
+  EliotJones, BobLd), the upstream repository (UglyToad/PdfPig, Apache-2.0, matching source and nuspec) and its download
+  history; the version is pinned in `Directory.Packages.props` and `dotnet build` audits advisories (`TreatWarningsAsErrors`).
+  Re-check owners and advisories whenever the version is bumped.
 - **Arabic PDFs**: PdfPig returns right-to-left text in visual order (reversed lines with presentation forms). `ArabicVisualOrder`
   restores logical order heuristically; letters whose dots are separate glyphs without a ToUnicode entry (seen with a
   headless-Edge/Skia print of Noto Sans Arabic) can be lost or degraded. Retrieval over such PDFs is weaker than over DOCX or TXT;
-  Word-made PDFs were not available to measure. See `.superpowers/sdd/2026-12-20-phase4-rag/task-5-report.md`.
+  Word-made PDFs were not available to measure. Brackets `()[]{}<>` are mirrored when a line is reversed and extended
+  Arabic-Indic digits (U+06F0-06F9) stay in reading order, but nested directions, producers that keep marks after their base
+  letter and mixed-direction lines remain heuristic: in a PDF whose producer does NOT mirror brackets the way assumed here,
+  brackets can still end up on the wrong side of a phrase. See `.superpowers/sdd/2026-12-20-phase4-rag/task-5-report.md`.
 
 ## Known trade-offs and deferred items
 

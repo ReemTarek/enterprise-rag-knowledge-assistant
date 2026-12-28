@@ -7,10 +7,12 @@ using static EnterpriseRag.Infrastructure.Tests.Extraction.ExtractionTestSupport
 namespace EnterpriseRag.Infrastructure.Tests.Extraction;
 
 /// <summary>
-/// Fixture <c>Fixtures/arabic-sample.pdf</c> (about 30 KB, committed) was produced with headless Microsoft Edge
+/// Fixture <c>Fixtures/arabic-sample.pdf</c> (about 20 KB, committed) was produced with headless Microsoft Edge
 /// (<c>msedge --headless=new --no-pdf-header-footer --print-to-pdf=arabic.pdf page.html</c>) from an HTML page with
 /// <c>dir="rtl"</c> and Noto Sans Arabic Regular (SIL OFL 1.1, notofonts/notofonts.github.io, hinted/ttf) loaded through
-/// <c>@font-face</c>. Skia/PDF embeds a subset of the font with shaped glyphs, like a browser or print export in practice.
+/// <c>@font-face</c>, and Noto Sans Regular (Latin, same licence) listed first in <c>font-family</c> so no system font (Times New Roman,
+/// Arial) ends up in the file: the PDF embeds only the two Noto subsets (<c>NotoSans-Regular</c>, <c>NotoSansArabic-Regular</c>), see
+/// <c>Fixtures/FONT-LICENSE.md</c>. Skia/PDF embeds subsets with shaped glyphs, like a browser or print export in practice.
 /// Paragraphs: (1) مرحبا بكم في نظام المعرفة للمؤسسات. (2) سياسة الإجازات السنوية: يحق لكل موظف ثلاثون يوما من الإجازة؟
 /// (3) اللغة العَرَبِيَّة جميلة. (4) الحمد لله ولكل عمل علم وكل حكم لهم. (5) Annual Leave 2026 وثيقة رقم 15 للموظفين.
 /// </summary>

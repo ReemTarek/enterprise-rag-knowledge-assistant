@@ -31,7 +31,7 @@ public static class Chunker
         var current = new Builder();
         var carry = string.Empty;
 
-        foreach (var unit in Units(sections, chunkSize))
+        foreach (var unit in Units(sections, chunkSize, chunkSize - overlap))
         {
             if (current.NewTokens > 0 && current.Tokens + unit.Tokens > chunkSize)
             {
@@ -111,7 +111,8 @@ public static class Chunker
         }
     }
 
-    private static IEnumerable<Unit> Units(IReadOnlyList<ExtractedSection> sections, int chunkSize)
+    /// <param name="pieceSize">Largest size of the pieces cut from over-long text: leaves room for the overlap in the next chunk.</param>
+    private static IEnumerable<Unit> Units(IReadOnlyList<ExtractedSection> sections, int chunkSize, int pieceSize)
     {
         foreach (var section in sections)
         {
@@ -140,7 +141,7 @@ public static class Chunker
                         continue;
                     }
 
-                    foreach (var piece in SplitOversize(sentence, chunkSize))
+                    foreach (var piece in SplitOversize(sentence, pieceSize))
                     {
                         yield return new Unit(piece, TokenEstimator.Estimate(piece), section.Page, section.Heading, first);
                         first = false;

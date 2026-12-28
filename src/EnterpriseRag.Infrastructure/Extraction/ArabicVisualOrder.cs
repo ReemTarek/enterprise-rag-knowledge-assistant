@@ -7,8 +7,8 @@ namespace EnterpriseRag.Infrastructure.Extraction;
 /// left-to-right <i>visual</i> order and map glyphs back to Arabic presentation forms (U+FB50-FDFF, U+FE70-FEFF), so a
 /// naive extraction returns every line reversed. This pass restores logical order for a line when its Arabic letters are
 /// mostly presentation forms (the signature of shaped, visually ordered output); lines already in logical order (base
-/// letters U+0600-06FF) are left alone. Embedded Latin text and digits keep their reading order. It is a heuristic, not a
-/// bidi implementation: nested directions, mirrored brackets and producers that keep marks after their base letter are
+/// letters U+0600-06FF) are left alone. Embedded Latin text and digits keep their reading order. Brackets ()[]{}<> are mirrored when a line is reversed. It is a heuristic, not a
+/// bidi implementation: nested directions, producers that keep marks after their base letter are
 /// not handled (see docs/SECURITY.md and the Task 5 report for measured quality).
 /// </summary>
 public static class ArabicVisualOrder
@@ -62,7 +62,7 @@ public static class ArabicVisualOrder
         var sb = new StringBuilder(s.Length);
         foreach (var rune in runes)
         {
-            sb.Append(rune.ToString());
+            sb.Append(rune.Value < 128 ? Mirror((char)rune.Value).ToString() : rune.ToString());
         }
 
         return sb.ToString();
@@ -100,9 +100,24 @@ public static class ArabicVisualOrder
 
     private static bool IsLtr(char c) =>
         char.IsAsciiLetterOrDigit(c)
-        || (c is >= '\u0660' and <= '\u0669')
+        || (c is >= '\u0660' and <= '\u0669') // Arabic-Indic digits
+        || (c is >= '\u06F0' and <= '\u06F9') // extended Arabic-Indic (Persian, Urdu) digits
         || (char.IsLetter(c) && c < '\u0590'); // Latin-1 / Latin Extended letters
 
     /// <summary>Neutrals that stay inside a Latin/digit run when an LTR character follows (a space between two LTR words is LTR too).</summary>
     private static bool IsLtrJoiner(char c) => c is ' ' or '.' or ',' or ':' or '/' or '-';
+
+    /// <summary>A bracket drawn in an RTL run is a mirrored glyph: after reversing the line the character itself must be swapped.</summary>
+    private static char Mirror(char c) => c switch
+    {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        _ => c,
+    };
 }

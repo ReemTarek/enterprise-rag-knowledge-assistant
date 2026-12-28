@@ -10,7 +10,13 @@ namespace EnterpriseRag.Infrastructure.Tests.Extraction.Builders;
 /// </summary>
 public static class PdfBuilder
 {
-    public static byte[] Build(params string?[] pages)
+    public static byte[] Build(params string?[] pages) => Build(encrypted: false, pages);
+
+    /// <summary>
+    /// With <paramref name="encrypted"/> the file carries a Standard security handler (RC4 40 bit) whose owner/user
+    /// entries do not match the empty password, so a reader must ask for a password (a "password to open" PDF).
+    /// </summary>
+    public static byte[] Build(bool encrypted, params string?[] pages)
     {
         var latin1 = Encoding.Latin1;
         var bodies = new List<string>();
@@ -26,6 +32,12 @@ public static class PdfBuilder
             bodies.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {contentObj} 0 R >>");
             var content = pages[i] is null ? "0.8 g 50 700 200 40 re f" : TextContent(pages[i]!);
             bodies.Add($"<< /Length {latin1.GetByteCount(content)} >>\nstream\n{content}\nendstream");
+        }
+
+        if (encrypted)
+        {
+            var hex = new string('A', 64);
+            bodies.Add($"<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <{hex}> /U <{hex}> >>");
         }
 
         var output = new MemoryStream();
@@ -46,7 +58,8 @@ public static class PdfBuilder
             Write(offset.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n \n");
         }
 
-        Write($"trailer\n<< /Size {bodies.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        var encrypt = encrypted ? $" /Encrypt {bodies.Count} 0 R /ID [<00112233445566778899AABBCCDDEEFF> <00112233445566778899AABBCCDDEEFF>]" : "";
+        Write($"trailer\n<< /Size {bodies.Count + 1} /Root 1 0 R{encrypt} >>\nstartxref\n{xref}\n%%EOF\n");
         return output.ToArray();
     }
 
