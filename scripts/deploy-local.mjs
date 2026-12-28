@@ -306,19 +306,21 @@ function serviceStates() {
 }
 
 /**
- * The worker has no endpoint, so "up" is judged on container state: running is good, created/missing is still
+ * The worker has no endpoint, so "up" is judged on container state and its heartbeat health check (starting is
+ * tolerated but not ready, unhealthy is a failure): running is good, created/missing is still
  * starting (it waits for db + migrate), anything else (restarting, exited, dead, paused...) is a failure. Returns a
  * message for a failure, otherwise null.
  */
 export function workerFailure(states) {
   const w = states.worker;
   if (!w || w.state === 'created') return null;
-  if (w.state === 'running' && (!w.health || w.health === 'healthy')) return null;
+  if (w.state === 'running' && (!w.health || w.health === 'healthy' || w.health === 'starting')) return null;
   return `worker is not running (state=${w.state}${w.health ? `, health=${w.health}` : ''}${w.exit ? `, exit=${w.exit}` : ''}). See: node scripts/deploy-local.mjs logs worker`;
 }
 
 /** True once the worker container is running (the stack is only "up" when this holds). */
-export const workerRunning = (states) => states.worker?.state === 'running' && workerFailure(states) === null;
+export const workerRunning = (states) =>
+  states.worker?.state === 'running' && states.worker.health !== 'starting' && workerFailure(states) === null;
 
 /**
  * Qdrant (service `vectordb`) has a healthcheck: starting is fine, running+healthy is ready, anything else (restarting,

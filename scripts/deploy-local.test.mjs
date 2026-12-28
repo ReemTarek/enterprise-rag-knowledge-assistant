@@ -160,6 +160,10 @@ test('worker verification: running is fine, restarting/exited is a failure, not-
   assert.equal(workerFailure({ worker: { state: 'created' } }), null);
   assert.equal(workerFailure({ worker: { state: 'running' } }), null);
   assert.equal(workerRunning({ worker: { state: 'running' } }), true);
+  assert.equal(workerFailure({ worker: { state: 'running', health: 'starting' } }), null, 'starting is tolerated');
+  assert.equal(workerRunning({ worker: { state: 'running', health: 'starting' } }), false, 'but not ready');
+  assert.equal(workerRunning({ worker: { state: 'running', health: 'healthy' } }), true);
+  assert.match(workerFailure({ worker: { state: 'running', health: 'unhealthy' } }), /worker is not running/);
   assert.equal(workerRunning({}), false, 'ready requires the worker to be running');
   assert.equal(workerRunning({ worker: { state: 'created' } }), false);
   for (const state of ['restarting', 'exited', 'dead', 'paused']) {
