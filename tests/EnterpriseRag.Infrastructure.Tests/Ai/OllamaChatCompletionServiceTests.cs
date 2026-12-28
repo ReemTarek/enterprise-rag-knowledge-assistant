@@ -42,6 +42,18 @@ public sealed class OllamaChatCompletionServiceTests
     }
 
     [Fact]
+    public async Task Chat_SendsMaxOutputTokensAsNumPredict()
+    {
+        var handler = new StubHandler(_ => Reply("Hello"));
+
+        await Service(handler).CompleteAsync(Request() with { MaxOutputTokens = 700 }, CancellationToken.None);
+
+        var options = Assert.Single(handler.Requests).Json.GetProperty("options");
+        Assert.Equal(700, options.GetProperty("num_predict").GetInt32());
+        Assert.Equal(6144, options.GetProperty("num_ctx").GetInt32());
+    }
+
+    [Fact]
     public async Task Chat_SendsKeepAliveFromConfiguration()
     {
         var handler = new StubHandler(_ => Reply("ok"));

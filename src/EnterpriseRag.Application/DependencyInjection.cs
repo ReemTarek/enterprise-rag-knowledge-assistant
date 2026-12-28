@@ -92,4 +92,5 @@ public static class DependencyInjection
         services.AddSingleton<PromptBuilder>();
         services.AddScoped<AnswerQuestionHandler>();
         return services;
-    }}
+    }
+}

@@ -42,7 +42,6 @@ public static class WorkerRegistration
         // Cross-option rule: the stale-sweep timeout must exceed extraction plus one embedding batch (runs at startup).
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IngestionOptions>, IngestionTimingValidator>();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<RagOptions>>().Value);
-        services.AddApplication();
         services.AddIndexing();
         services.AddSingleton<IngestionService>();
         services.AddHostedService(sp => sp.GetRequiredService<IngestionService>());

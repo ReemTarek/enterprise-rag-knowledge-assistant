@@ -120,7 +120,7 @@ public class OptionsValidationTests
     {
         using var sp = Build(Valid());
         var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
-        Assert.Equal((0.45f, 2000, 4000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
+        Assert.Equal((0.45f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
     }
 
     [Theory]
@@ -227,6 +227,27 @@ public class OptionsValidationTests
         builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
         using var host = builder.Build();
         await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+    }
+
+    [Fact]
+    public void Rag_AnswerAndContextBudgets_HaveDefaultsThatFitTheModelContext()
+    {
+        using var sp = Build(Valid());
+        var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
+        Assert.Equal(700, rag.MaxAnswerTokens);
+        Assert.Equal(3000, rag.MaxContextTokens);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("15")]
+    [InlineData("100000")]
+    public void Rag_MaxAnswerTokens_OutOfRange_FailsValidation(string value)
+    {
+        var v = Valid();
+        v["Rag:MaxAnswerTokens"] = value;
+        using var sp = Build(v);
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RagOptions>>().Value);
     }
 }
 

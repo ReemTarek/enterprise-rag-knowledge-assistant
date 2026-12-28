@@ -357,4 +357,65 @@ public sealed class RebuildIndexTests
         Assert.Equal(IndexConfigurationStatus.Retired, _h.Db.IndexConfigurations.Single(c => c.Id == stale.Id).Status);
         Assert.Null(await _store.GetCollectionAsync(stale.CollectionName, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Rebuild_MoreVectorsThanChunkRows_FailsValidation_AndDoesNotActivate()
+    {
+        var doc = await IndexedDocAsync("Handbook");
+        var old = Active();
+        SwitchToModelB();
+        var extra = false;
+        _vectors.Before = (op, _) =>
+        {
+            if (op == nameof(IVectorStore.CountByVersionAsync) && !extra)
+            {
+                var building = _h.Db.IndexConfigurations.Single(c => c.Status == IndexConfigurationStatus.Building).CollectionName;
+                if (_store.Snapshot(building).Count > 0)
+                {
+                    extra = true; // a stray point of the same version that has no chunk row
+                    var versionId = doc.Versions.Single().Id;
+                    _store.UpsertAsync(building,
+                        [new VectorPoint(ChunkPointId.For(versionId, 999), new float[8], new ChunkPayload(_kbId, doc.Id, versionId, 999, true, "x", null, null, null))],
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }
+            }
+        };
+
+        var handler = Rebuild();
+        var activated = await handler.HandleAsync(CancellationToken.None);
+
+        Assert.True(extra);
+        Assert.False(activated);
+        Assert.Equal(old.Id, Active().Id);
+        Assert.Equal("rebuild_validation_failed", handler.LastFailureCode);
+    }
+
+    [Fact]
+    public async Task Rebuild_DocumentDeletedWhileThePassRuns_DoesNotBlockActivation_AndItsVectorsDoNotCarryOver()
+    {
+        // ReindexAsync returns 0 only for a version that is no longer the indexed version of a LIVE document: here a document
+        // deleted by the API while the Worker is mid-pass. That is not a failure (nothing may be answered from it anyway).
+        await IndexedDocAsync("First");
+        _h.Clock.Advance(TimeSpan.FromMinutes(1));
+        await IndexedDocAsync("Second");
+        var survivor = Guid.Empty;
+        var upsertsBefore = _vectors.Calls(nameof(IVectorStore.UpsertAsync));
+        SwitchToModelB();
+        _vectors.Before = (op, count) =>
+        {
+            if (op == nameof(IVectorStore.UpsertAsync) && count == upsertsBefore + 1)
+            {
+                var order = _h.Db.AllDocuments.OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).Select(d => d.Id).ToList(); // the rebuild order
+                survivor = order[0]; // being embedded right now
+                Doc(order[1]).Delete(_h.Clock.UtcNow); // deleted by the API before the rebuild reaches it
+                _h.Db.SaveChangesAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+        };
+
+        var activated = await Rebuild().HandleAsync(CancellationToken.None);
+
+        Assert.True(activated);
+        Assert.All(_store.Snapshot(Active().CollectionName), p => Assert.Equal(survivor, p.Payload.DocumentId));
+        Assert.NotEmpty(_store.Snapshot(Active().CollectionName));
+    }
 }

@@ -38,8 +38,16 @@ public sealed class AnswerQuestionHandler(
     RagOptions rag,
     IAuditLogger audit)
 {
+    // Digits accepted inside a marker: ASCII, Arabic-Indic (U+0660-0669), Eastern Arabic-Indic/Persian (U+06F0-06F9) and fullwidth
+    // (U+FF10-FF19). A model answering in Arabic may write the marker in its own digits; those map to their ASCII value so the citation
+    // survives. Digits of any other script are NOT markers (the bracket stays plain text). Explicit ranges instead of \d: \d matches every
+    // Unicode digit and int.Parse then throws. The run length is unbounded here and capped in ParseMarker (a number that long is not a marker).
+    private const string Digit = @"[0-9\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]";
+
+    private const int MaxMarkerDigits = 6;
+
     private static readonly Regex MarkerGroup = new(
-        @"(?<space>[ \t]*)\[\s*(?<nums>\d{1,6}(?:\s*[,;،]\s*\d{1,6})*)\s*\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        @"(?<space>[ \t]*)\[\s*(?<nums>" + Digit + "+(?:\\s*[,;،]\\s*" + Digit + @"+)*)\s*\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public async Task<AnswerDto> HandleAsync(AnswerQuestionCommand command, CancellationToken ct)
     {
@@ -60,7 +68,8 @@ public sealed class AnswerQuestionHandler(
             return await FinishAsync(command.KnowledgeBaseId, language, 0, Insufficient(language), ct);
         }
 
-        var reply = await chat.CompleteAsync(prompts.Build(question, language, chunks, rag.MaxContextTokens), ct);
+        var request = prompts.Build(question, language, chunks, rag.MaxContextTokens) with { MaxOutputTokens = rag.MaxAnswerTokens };
+        var reply = await chat.CompleteAsync(request, ct);
         var (text, markers) = SanitizeMarkers(reply.Text ?? string.Empty, chunks.Count);
         if (markers.Count == 0)
         {
@@ -99,7 +108,7 @@ public sealed class AnswerQuestionHandler(
         {
             var valid = match.Groups["nums"].Value
                 .Split([',', ';', '،'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Select(n => int.Parse(n, CultureInfo.InvariantCulture))
+                .Select(ParseMarker)
                 .Where(n => n >= 1 && n <= count)
                 .Distinct()
                 .ToList();
@@ -122,6 +131,31 @@ public sealed class AnswerQuestionHandler(
             return rebuilt.ToString();
         });
         return (cleaned, found.ToList());
+    }
+
+    /// <summary>The marker number of a run of accepted digits, or 0 (never a valid marker) when it is longer than <see cref="MaxMarkerDigits"/>.</summary>
+    private static int ParseMarker(string digits)
+    {
+        if (digits.Length > MaxMarkerDigits)
+        {
+            return 0;
+        }
+
+        var value = 0;
+        foreach (var c in digits)
+        {
+            var digit = c switch
+            {
+                >= '0' and <= '9' => c - '0',
+                >= '\u0660' and <= '\u0669' => c - '\u0660',
+                >= '\u06F0' and <= '\u06F9' => c - '\u06F0',
+                >= '\uFF10' and <= '\uFF19' => c - '\uFF10',
+                _ => 0,
+            };
+            value = (value * 10) + digit;
+        }
+
+        return value;
     }
 
     public static string InsufficientText(string language) => language switch

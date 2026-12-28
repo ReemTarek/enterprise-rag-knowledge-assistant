@@ -269,4 +269,26 @@ public sealed class ReconcileVectorsTests
 
         Assert.Null(await _store.GetCollectionAsync(retired.CollectionName, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Reconcile_NeverDeletesTheCollectionOfABuildingOrActiveConfiguration_OnlyRetiredOnes()
+    {
+        await InitAsync(); // Active
+        var building = IndexConfiguration.Create("rebuilding-model", 4, 700, 100, IndexConfigurationStatus.Building, _h.Clock.UtcNow);
+        var retired = IndexConfiguration.Create("retired-model", 4, 700, 100, IndexConfigurationStatus.Building, _h.Clock.UtcNow);
+        retired.Retire();
+        _h.Db.Add(building);
+        _h.Db.Add(retired);
+        foreach (var collection in new[] { building.CollectionName, retired.CollectionName })
+        {
+            await _store.EnsureCollectionAsync(collection, 4, CancellationToken.None);
+        }
+
+        _h.Clock.Advance(TimeSpan.FromDays(30)); // a rebuild that has been running for a long time is still a rebuild
+        await Handler().HandleAsync(CancellationToken.None);
+
+        Assert.NotNull(await _store.GetCollectionAsync(building.CollectionName, CancellationToken.None)); // mid-rebuild: its vectors are the work in progress
+        Assert.NotNull(await _store.GetCollectionAsync(_index.Collection, CancellationToken.None));
+        Assert.Null(await _store.GetCollectionAsync(retired.CollectionName, CancellationToken.None));
+    }
 }

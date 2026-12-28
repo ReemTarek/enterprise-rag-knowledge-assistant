@@ -271,12 +271,17 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   regenerated until it occurs in no chunk (a token that keeps colliding fails the request instead of using an unsafe delimiter); the rules
   declare the blocks untrusted data. Document titles and file names never enter the prompt. Limit: this is prompt hygiene, not a
   guarantee: a model can still be talked into misbehaving by hostile context, so the hard boundary is what reaches the prompt at all
-  (only chunks of the one authorised knowledge base that passed SQL validation), not the model''s obedience.
+  (only chunks of the one authorised knowledge base that passed SQL validation), not the model's obedience.
 - **Answer.** `[n]` markers that do not map to a chunk of the prompt are stripped, citations are built only from the markers that remain,
-  and a reply without a valid citation is replaced by the localized "insufficient information" text (the model''s text is discarded). No
+  and a reply without a valid citation is replaced by the localized "insufficient information" text (the model's text is discarded). No
   chunk means no chat call. Audit (`rag.question.asked`, `rag.answer.produced`) holds the knowledge base id, the question length, chunk and
   citation counts, the insufficient flag and the language code; it never holds the question, the answer or a chunk (pinned by
   `AnswerQuestionTests.Answer_Audit_NeverContainsQuestionAnswerOrChunkText`).
+  Marker digits: ASCII, Arabic-Indic, Eastern Arabic-Indic (Persian) and fullwidth digits are accepted and normalised to ASCII (a model answering in
+  Arabic keeps its citations); digits of any other script stay plain text, numbers longer than 6 digits are stripped, and nothing throws. The chat
+  output is capped (`Rag:MaxAnswerTokens`, default 700, sent as Ollama `num_predict`) and the context budget (`Rag:MaxContextTokens`, 3000
+  estimated tokens) is sized so system rules + question + context + answer fit `NumCtx` 6144 even when the estimator undercounts Arabic or German.
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments

@@ -131,6 +131,62 @@ public sealed class AnswerQuestionTests : AnswersFixture
         Assert.DoesNotContain("[0]", answer.Answer);
         Assert.Equal([1], answer.Citations.Select(c => c.Marker));
     }
+    [Fact]
+    public async Task Answer_CapsTheChatOutput_WithTheConfiguredMaxAnswerTokens()
+    {
+        await SeedAsync();
+        Rag.MaxAnswerTokens = 321;
+        Chat.Enqueue("You have 25 days [1].");
+
+        await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.Equal(321, Assert.Single(Chat.Requests).MaxOutputTokens);
+    }
+
+
+    [Theory]
+    [InlineData("لديك 25 يوما [\u0661].", "لديك 25 يوما [1].")] // Arabic-Indic digit one
+    [InlineData("لديك 25 يوما [\u06F1].", "لديك 25 يوما [1].")] // Eastern Arabic-Indic (Persian) digit one
+    [InlineData("You have 25 days [\uFF11].", "You have 25 days [1].")] // fullwidth digit one
+    [InlineData("You have 25 days [\u0660\u0661].", "You have 25 days [1].")] // leading zero in Arabic-Indic digits: 01 is marker 1
+    public async Task Answer_NonAsciiDigitMarker_IsMappedToItsAsciiValue_AndYieldsAValidCitation(string modelReply, string expectedText)
+    {
+        await SeedAsync();
+        Chat.Enqueue(modelReply);
+
+        var answer = await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.False(answer.InsufficientInformation);
+        Assert.Equal(expectedText, answer.Answer);
+        Assert.Equal([1], answer.Citations.Select(c => c.Marker));
+    }
+
+    [Theory]
+    [InlineData("You have 25 days [1] and [99999999999].")] // would overflow int
+    [InlineData("You have 25 days [1] and [\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669].")]
+    [InlineData("You have 25 days [1] and [2147483648].")]
+    [InlineData("You have 25 days [1] and [4294967297].")] // wraps to 1 in unchecked 32-bit arithmetic
+    public async Task Answer_HugeMarkerNumber_IsStripped_WithoutAnException(string modelReply)
+    {
+        await SeedAsync();
+        Chat.Enqueue(modelReply);
+
+        var answer = await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.Equal("You have 25 days [1] and.", answer.Answer);
+        Assert.Equal([1], answer.Citations.Select(c => c.Marker));
+    }
+
+    [Fact]
+    public async Task Answer_MarkerInAnotherScriptsDigits_IsNotAMarker_AndDoesNotThrow()
+    {
+        await SeedAsync();
+        Chat.Enqueue("You have 25 days [\u0967] [1]."); // Devanagari digit one: not accepted, left as plain text
+
+        var answer = await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.Equal([1], answer.Citations.Select(c => c.Marker));
+    }
 
     [Theory]
     [InlineData("You have 25 days.")] // no marker at all
