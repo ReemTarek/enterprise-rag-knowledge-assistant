@@ -101,6 +101,29 @@ public class OptionsValidationTests
     }
 
     [Theory]
+    [InlineData("Rag:ScoreThreshold", "-0.1")]
+    [InlineData("Rag:ScoreThreshold", "1.5")]
+    [InlineData("Rag:MaxQuestionChars", "0")]
+    [InlineData("Rag:MaxContextTokens", "0")]
+    [InlineData("Rag:OverfetchMultiplier", "0")]
+    [InlineData("Rag:MaxCandidates", "0")]
+    public void RetrievalOptions_OutOfRange_FailValidation(string key, string value)
+    {
+        var v = Valid();
+        v[key] = value;
+        using var sp = Build(v);
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RagOptions>>().Value);
+    }
+
+    [Fact]
+    public void RetrievalOptions_Defaults_AreTheDocumentedOnes()
+    {
+        using var sp = Build(Valid());
+        var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
+        Assert.Equal((0.45f, 2000, 4000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("soon")]
     [InlineData("30 minutes")]

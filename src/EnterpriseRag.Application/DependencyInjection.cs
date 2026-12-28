@@ -1,3 +1,4 @@
+using EnterpriseRag.Application.Answers;
 using EnterpriseRag.Application.Auth;
 using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.Indexing;
@@ -55,7 +56,7 @@ public static class DependencyInjection
     /// <summary>
     /// The index configuration service. Needs <c>OllamaOptions</c> (<c>AddOllamaAi</c>), <c>RagOptions</c> and <c>IVectorStore</c>
     /// (<c>AddQdrantVectorStore</c>) in the host, so it is registered only by hosts that have them (called by
-    /// <see cref="AddIndexing"/>, never by <see cref="AddApplication"/>: the container is validated
+    /// <see cref="AddIndexing"/> and <see cref="AddAnswering"/>, never by <see cref="AddApplication"/>: the container is validated
     /// when the API starts in Development and must not contain anything it cannot build).
     /// </summary>
     public static IServiceCollection AddIndexConfiguration(this IServiceCollection services)
@@ -77,4 +78,18 @@ public static class DependencyInjection
         services.AddScoped<RebuildIndexHandler>();
         return services;
     }
-}
+
+    /// <summary>
+    /// Retrieval and the answer use case (read-only against the index). The host must register <c>IEmbeddingService</c>,
+    /// <c>IChatCompletionService</c> and <c>IVectorStore</c> (<c>AddOllamaAi</c>, <c>AddQdrantVectorStore</c>), <c>RagOptions</c> and
+    /// <c>OllamaOptions</c> BEFORE the container is built; the API host calls this when it exposes the answer endpoint, together with
+    /// those adapters, so that its Development container validation keeps passing.
+    /// </summary>
+    public static IServiceCollection AddAnswering(this IServiceCollection services)
+    {
+        services.AddIndexConfiguration();
+        services.AddScoped<RetrievalService>();
+        services.AddSingleton<PromptBuilder>();
+        services.AddScoped<AnswerQuestionHandler>();
+        return services;
+    }}

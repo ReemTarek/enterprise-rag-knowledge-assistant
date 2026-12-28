@@ -220,8 +220,9 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
 ## Index lifecycle: delete, purge, replace and rebuild (Phase 4 Task 7)
 
 - **Delete is soft, vectors follow quickly.** A deleted document disappears from every API response at once (soft delete filter).
-  Its vectors cannot reach an answer even before they are removed, because retrieval re-validates each hit against SQL (document
-  live, same knowledge base, `IndexedVersionId == hit.VersionId`). The reconcile pass removes the vectors and chunk rows of a
+  Its vectors cannot reach an answer even before they are removed, because `RetrievalService` (Task 8) re-validates each hit against
+  SQL (document live, same knowledge base, `IndexedVersionId == hit.VersionId`, version `Indexed`); pinned by `RetrievalTests`
+  (`Retrieve_DropsHitOfDeletedDocument_EvenIfVectorRemains` and the neighbouring tests). The answer endpoint that exposes it arrives in Task 9. The reconcile pass removes the vectors and chunk rows of a
   soft-deleted document within minutes (`ReconcileVectorsHandler`, inside the recent-activity window); the purge removes them
   for good after `Storage:PurgeGraceMinutes` together with the stored objects and the rows.
 - **Purge order and outage behaviour.** For every document older than the grace window (and every document of a knowledge base
@@ -240,7 +241,8 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   pointer moves, only when the pointer will move (a superseded older version never activates), and every failure path switches the
   run's points off again; the old version's vectors are deleted after the switch. At no point do two versions of one document answer
   from SQL's point of view; a crash can leave a short dual-active window in the vector store, which retrieval ignores (SQL
-  re-validation, over-fetch) and the reconcile pass repairs.
+  re-validation and over-fetch: `RetrievalTests.Retrieve_BothVersionsOfADocumentActiveInQdrant_OnlyTheSqlIndexedVersionIsReturned`,
+  `..._OldVersionStillActiveAfterThePointerMoved_...`, `..._StaleHitsThatOutrankValidOnes_...`) and the reconcile pass repairs.
 - **Model change and lost collection (rebuild).** `RebuildIndexHandler` builds a new collection for the live embedding model, never
   adding vectors of another model to an existing collection, validates it per version, then switches configurations in one SQL
   save and retires the old collection. While it runs, and until it succeeds, queries and new ingests are refused as an index
@@ -253,6 +255,28 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
 - **Reconcile never needs SQL changes**, burns no attempts and treats a vector-store outage as "retry later". It assumes one Worker
   claims and reconciles (multiple workers need a lease: Phase 6).
 
+## Retrieval and answers (Phase 4 Task 8, application layer; the endpoint is Task 9)
+
+- **The vector index is a search aid, not an authority.** `RetrievalService` takes the readable knowledge bases from `IAccessPolicy`
+  (SQL membership, live knowledge bases only; a non-member, an admin who is not a member, a removed member and a deleted knowledge
+  base all get nothing, and nothing is embedded or searched), searches the stored collection of the active index configuration
+  (`GetActiveAsync`: a model or dimension mismatch or a running rebuild is an `IndexMismatchException`, never a search with another
+  model) with a server-side filter of exactly the requested knowledge base plus the active flag, over-fetches
+  (`Rag:OverfetchMultiplier` x `TopK`, at most `Rag:MaxCandidates`), then re-validates EVERY hit against SQL (document live and in that
+  knowledge base, `IndexedVersionId == hit.VersionId`, version `Indexed`) and only then cuts to `TopK`. Titles and version numbers
+  come from SQL; the payload carries no title. A knowledge base with nothing indexed returns nothing without touching Ollama or the
+  index.
+- **Prompt.** `PromptBuilder` (`answer-v1`) puts the rules and the retrieved chunks into the system message and the question alone into
+  the single user message. Each chunk sits between `<<BEGIN n TOKEN>>` and `<<END n TOKEN>>`, where TOKEN is random per request and is
+  regenerated until it occurs in no chunk (a token that keeps colliding fails the request instead of using an unsafe delimiter); the rules
+  declare the blocks untrusted data. Document titles and file names never enter the prompt. Limit: this is prompt hygiene, not a
+  guarantee: a model can still be talked into misbehaving by hostile context, so the hard boundary is what reaches the prompt at all
+  (only chunks of the one authorised knowledge base that passed SQL validation), not the model''s obedience.
+- **Answer.** `[n]` markers that do not map to a chunk of the prompt are stripped, citations are built only from the markers that remain,
+  and a reply without a valid citation is replaced by the localized "insufficient information" text (the model''s text is discarded). No
+  chunk means no chat call. Audit (`rag.question.asked`, `rag.answer.produced`) holds the knowledge base id, the question length, chunk and
+  citation counts, the insufficient flag and the language code; it never holds the question, the answer or a chunk (pinned by
+  `AnswerQuestionTests.Answer_Audit_NeverContainsQuestionAnswerOrChunkText`).
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments
