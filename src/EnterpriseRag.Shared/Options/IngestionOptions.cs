@@ -27,6 +27,10 @@ public sealed class IngestionOptions
     [Range(1, 100_000)]
     public int MaxPages { get; set; } = 2000;
 
+    /// <summary>Chunks embedded per request and vectors upserted per request.</summary>
+    [Range(1, 256)]
+    public int BatchSize { get; set; } = 32;
+
     [Range(1, 3600)]
     public int ExtractionTimeoutSeconds { get; set; } = 120;
 

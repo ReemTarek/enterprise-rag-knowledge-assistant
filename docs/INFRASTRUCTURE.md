@@ -107,14 +107,15 @@ is impossible by construction; the local adapter also checks the resolved path s
   S3 adapter is tested against an in-process stub of the S3 API; an optional smoke test (`Category=S3`) runs against a real
   S3-compatible endpoint only when `S3_TEST_SERVICE_URL` (and `S3_TEST_BUCKET`, credentials) are set, otherwise it is
   reported as skipped. It has not been run against real S3 in this phase.
-- **Worker**: registers persistence, storage and `DocumentPurgeService` (a `BackgroundService`) only; no Jwt/Seed options.
+- **Worker**: registers persistence, storage, `DocumentPurgeService` and the indexing pipeline (`IngestionService`, Ollama embeddings, Qdrant); no Jwt/Seed options.
   It needs `Database__ConnectionString` and the same `Storage__*` settings as the API (Compose sets both). Every
   `PurgeIntervalMinutes` (and once at start) it fails Pending/Uploading versions older than the grace period, deletes their
   objects, then deletes the objects and rows of documents soft-deleted longer than the grace period, then sweeps leftover
   spool files (`SpoolFileSweeper`). It logs counts only. The sweep also runs when the purge fails. Under Compose the API and
   the Worker have separate `/tmp` tmpfs mounts, so the temp-directory sweep does not see the API's crashed spools (tmpfs is
   wiped on restart); only the Local-root `*.tmp` sweep on the shared volume is effective there.
-  The Worker still has no health endpoint.
+  The Worker has no HTTP endpoint; it touches a heartbeat file (`Ingestion__HeartbeatPath`, default `/tmp/worker-heartbeat`) every 30 s and the Compose health check requires it to be younger than 2 minutes.
+  Indexing: `IngestionService` claims one Uploaded (or retryable Failed) version at a time through `SqlIngestionQueue` (the claim increments `ProcessingAttempts` and is saved BEFORE parsing, so a poison document ends Failed after `MaxAttempts`), runs `IndexDocumentVersionHandler`, retries transient failures with exponential backoff (`RetryBackoffSeconds` x 2^(attempt-1)), and once a minute requeues versions stuck in Processing past the stale timeout. Settings: `Ingestion__BatchSize` (embedding batch, 1-256, default 32), `PollIntervalSeconds`, `MaxAttempts`, `RetryBackoffSeconds`, `HeartbeatPath`; plus `Ai__Ollama__*`, `Qdrant__*`. It pauses (claims nothing, one warning per minute with the code only) while the active index configuration is missing or mismatched.
 
 ### Quick start (local run)
 
@@ -359,7 +360,7 @@ with its validation message (`docker compose --profile deploy logs api`), and th
 | `db` | `mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04` | backend | none | `sqlcmd SELECT 1` | unless-stopped |
 | `migrate` | `enterprise-rag-migrate:local` (EF bundle) | backend | none | - (one-shot, must exit 0) | no |
 | `api` | `enterprise-rag-api:local` | backend, frontend | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
-| `worker` | `enterprise-rag-worker:local` | backend | none | none (see below) | unless-stopped |
+| `worker` | `enterprise-rag-worker:local` | backend, egress | none | heartbeat file younger than 2 min | unless-stopped |
 | `web` | `enterprise-rag-web:local` (nginx-unprivileged) | frontend | `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}->8080` | busybox `wget` `/health/ready` through nginx | unless-stopped |
 | `vectordb` | `qdrant/qdrant:v1.20.4-unprivileged` | backend | none | bash `/dev/tcp` `GET /readyz` = 200 | unless-stopped |
 
@@ -373,14 +374,13 @@ Health checks:
   period 90 s with 3 s probes during it, 4 retries.
 - `web`: `wget` from busybox against `http://127.0.0.1:8080/health/ready` exercises nginx, the proxy, the API and the
   database in one probe (the user-facing health).
-- `worker`: none yet. It has no endpoint and no job loop; its only process is PID 1, so a probe could only restate
-  "the container runs" (if the process dies the container exits and the restart policy restarts it). A heartbeat-based
-  check arrives with the document-processing loop.
+- `worker`: `find /tmp/worker-heartbeat -mmin -2` (the ingestion loop touches the file every 30 s even when idle, so a wedged loop turns the container unhealthy). Previously none: no endpoint, so a probe could only restate
+  "the container runs"; the restart policy handles a dead process.
 - `db`: `sqlcmd SELECT 1` (as in dev).
 
 Networks: `backend` is `internal: true` (no route to the outside world; verified: the worker gets "Network is
 unreachable" for an internet address, the web container cannot resolve `db`); `frontend` connects only `web` and
-`api`. A worker that later needs host Ollama gets an egress network then.
+`api`. The `egress` network (not internal) is attached to the worker only, so it can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`); Qdrant is reached over `backend` (`http://vectordb:6333`).
 
 Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
 `/var/lib/enterprise-rag/documents` in `api` and `worker`, for document storage). The API and Worker images create
@@ -397,7 +397,7 @@ the separate `sqlserver-data` volume. `down` keeps volumes; `reset --yes` / `dow
 | tmpfs | - | `/tmp` | `/tmp` | `/tmp` | `/tmp`, `/var/cache/nginx` and `/etc/nginx/conf.d` (`uid=101,gid=101`) |
 | `cap_drop: [ALL]` | yes, + `NET_BIND_SERVICE` (see below) | yes | yes | yes | yes |
 | `no-new-privileges` | yes | yes | yes | yes | yes |
-| `pids_limit` / memory | - / - | 256 / 512m | 512 / 1g | 256 / 512m | 128 / 256m |
+| `pids_limit` / memory | - / - | 256 / 512m | 512 / 1g | 256 / 1g (a 50 MiB PDF peaks near 100 MiB plus parser overhead) | 128 / 256m |
 | Host port | none | none | none | none | loopback 8080 only |
 
 `/opt/mssql/bin/sqlservr` carries the file capability `cap_net_bind_service=ep`; with an empty bounding set the kernel
@@ -420,7 +420,7 @@ equals root on the host anyway.
 - **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
 - Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
 - Ollama is not part of the stack (AI phases; it runs on the host and will be reached via `host.docker.internal`).
-  Qdrant (`vectordb`) runs but nothing calls it yet.
+  The Worker calls Qdrant and (via the egress network) host Ollama for indexing.
 
 ### Smoke test
 

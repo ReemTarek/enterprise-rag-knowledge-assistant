@@ -202,25 +202,46 @@ services:
       args: *dotnet-build-args
     restart: unless-stopped
     # ValidateOnStart: without the database and storage settings the worker exits at startup and restart-loops.
+    # Ollama runs natively on the host (not in Compose): reached through host.docker.internal on the non-internal `egress`
+    # network; Qdrant (vectordb) through the internal `backend` network. Neither is contacted at startup: with Ollama or Qdrant
+    # down the worker stays up, pauses indexing and retries (documents stay Uploaded or are retried with backoff).
     environment:
       DOTNET_ENVIRONMENT: Production
       Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
       Storage__Provider: Local
       Storage__Local__RootPath: /var/lib/enterprise-rag/documents
+      Ai__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      Ai__Ollama__EmbeddingModel: ${EMBEDDING_MODEL:-bge-m3}
+      Ai__Ollama__EmbeddingDimensions: ${EMBEDDING_DIMENSIONS:-1024}
+      Qdrant__BaseUrl: http://vectordb:6333
+      Qdrant__ApiKey: ${QDRANT_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     tmpfs: [/tmp]
     volumes:
       - documents-data:/var/lib/enterprise-rag/documents
     pids_limit: 256
-    mem_limit: 512m
-    # No healthcheck yet: the worker runs the purge loop but has no endpoint, and its only process is PID 1 (if it dies, the
-    # container exits and `restart: unless-stopped` restarts it), so a probe could only restate "the container runs".
-    # A real liveness signal (heartbeat file or endpoint) arrives with the document-processing loop.
+    # Peak memory of one job: a 50 MiB PDF is buffered (50 MiB) and parsed (about 100 MiB peak in total for the extraction), the
+    # extracted text is capped at Ingestion__MaxExtractedBytes (50 MiB of characters), then chunks and their vectors (about
+    # 4 KiB per chunk) are held while embedding. Jobs run one at a time, so a few hundred MiB is the worst case; 1 GiB leaves
+    # headroom and turns an allocation bomb into an out-of-memory kill of this container (restarted by the policy), not of the host.
+    mem_limit: 1g
+    # Liveness: the indexing loop (and a 30 s timer during long jobs) touches /tmp/worker-heartbeat; the file must be newer than
+    # 2 minutes. A hung or deadlocked process stops touching it and shows as unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/worker-heartbeat -mmin -2 2>/dev/null)\""]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    networks: [backend]
+      vectordb:
+        condition: service_healthy
+    networks: [backend, egress]
 
   web:
     <<: *hardening
@@ -259,11 +280,13 @@ services:
     networks: [frontend]
 
 networks:
-  # db, migrate, api, worker. Internal: no route to the outside world (a future AI-calling worker gets an egress network).
+  # db, migrate, api, worker, vectordb. Internal: no route to the outside world.
   backend:
     internal: true
   # web and api only; web publishes the single host port.
   frontend: {}
+  # Only the worker: the outbound route to Ollama on the host (host.docker.internal). Nothing is published on it, nothing else joins it.
+  egress: {}
 
 volumes:
   sqlserver-data:     # dev profile database

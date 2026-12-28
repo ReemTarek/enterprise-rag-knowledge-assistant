@@ -36,6 +36,8 @@ public static class FailureReasonCodes
     public const string ChatUnavailable = "chat_unavailable";
 
     /// <summary>Transient codes are retried automatically (bounded); the others fail the version for good.</summary>
+    public static readonly IReadOnlyList<string> TransientCodes = [EmbeddingUnavailable, VectorStoreUnavailable, Timeout, WorkerLost, IndexMismatch];
+
     public static bool IsTransient(string code) =>
-        code is EmbeddingUnavailable or VectorStoreUnavailable or Timeout or WorkerLost or IndexMismatch;
+        TransientCodes.Contains(code);
 }

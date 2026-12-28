@@ -35,6 +35,23 @@ public class DocumentVersion : AuditableEntity
 
     public string? ErrorCode { get; private set; }
 
+    /// <summary>The index configuration (embedding model and dimensions) this version was indexed under; null until Indexed.</summary>
+    public Guid? IndexConfigurationId { get; private set; }
+
+    public int? ChunkCount { get; private set; }
+
+    /// <summary>When the current (or last) processing run started or last proved it was alive; the stale sweep compares it with the claim timeout.</summary>
+    public DateTime? ProcessingStartedAt { get; private set; }
+
+    /// <summary>Number of processing runs started. Incremented and saved when a run is claimed, BEFORE any parsing, so a document that crashes the Worker is bounded by MaxAttempts.</summary>
+    public int ProcessingAttempts { get; private set; }
+
+    /// <summary>For a transiently failed version: the earliest time the next run may be claimed. Null means no automatic retry.</summary>
+    public DateTime? NextAttemptAt { get; private set; }
+
+    /// <summary>Non-fatal quality note of an indexed version (for example <c>arabic_pdf_low_quality</c>); null when there is none.</summary>
+    public string? WarningCode { get; private set; }
+
     public byte[] RowVersion { get; set; } = [];
 
     public static bool CanTransitionTo(DocumentVersionStatus from, DocumentVersionStatus to) => (from, to) switch
@@ -112,5 +129,52 @@ public class DocumentVersion : AuditableEntity
     {
         TransitionTo(DocumentVersionStatus.Failed);
         ErrorCode = errorCode;
+    }
+
+    internal void BeginProcessing(DateTime utcNow)
+    {
+        if (Status is DocumentVersionStatus.Failed && Sha256 is null)
+        {
+            throw new DomainException("A version whose upload failed has no content to process.");
+        }
+
+        TransitionTo(DocumentVersionStatus.Processing);
+        ProcessingAttempts++;
+        ProcessingStartedAt = utcNow;
+        ErrorCode = null;
+        NextAttemptAt = null;
+        WarningCode = null;
+    }
+
+    internal void Touch(DateTime utcNow)
+    {
+        if (Status != DocumentVersionStatus.Processing)
+        {
+            throw new DomainException("Only a version that is being processed can be touched.");
+        }
+
+        ProcessingStartedAt = utcNow;
+    }
+
+    internal void CompleteIndexing(Guid indexConfigurationId, int chunkCount, string? warningCode)
+    {
+        if (indexConfigurationId == Guid.Empty || chunkCount < 1)
+        {
+            throw new DomainException("An indexed version needs an index configuration and at least one chunk.");
+        }
+
+        TransitionTo(DocumentVersionStatus.Indexed);
+        IndexConfigurationId = indexConfigurationId;
+        ChunkCount = chunkCount;
+        ErrorCode = null;
+        NextAttemptAt = null;
+        WarningCode = warningCode;
+    }
+
+    internal void FailProcessing(string errorCode, DateTime? nextAttemptAt)
+    {
+        TransitionTo(DocumentVersionStatus.Failed);
+        ErrorCode = errorCode;
+        NextAttemptAt = nextAttemptAt;
     }
 }

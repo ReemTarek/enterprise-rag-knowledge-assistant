@@ -1,6 +1,11 @@
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Documents;
+using EnterpriseRag.Application;
 using EnterpriseRag.Infrastructure;
+using EnterpriseRag.Infrastructure.Ai;
+using EnterpriseRag.Infrastructure.VectorStore;
+using EnterpriseRag.Shared.Options;
+using Microsoft.Extensions.Options;
 
 namespace EnterpriseRag.Worker;
 
@@ -19,6 +24,25 @@ public static class WorkerRegistration
         services.AddSingleton<EnterpriseRag.Infrastructure.Storage.SpoolFileSweeper>();
         services.AddSingleton<DocumentPurgeService>();
         services.AddHostedService(sp => sp.GetRequiredService<DocumentPurgeService>());
+        return services;
+    }
+
+    /// <summary>
+    /// The indexing pipeline: text extraction, the Ollama embedding adapter, the Qdrant vector store, the SQL queue, the
+    /// Application handlers and the loop. Call after <see cref="AddDocumentPurge"/> (persistence and document storage are
+    /// registered there, once). The loop needs Ollama and Qdrant only when it claims work: neither is contacted at startup,
+    /// and the Worker stays healthy while they are down.
+    /// </summary>
+    public static IServiceCollection AddIngestion(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddDocumentExtraction(configuration);
+        services.AddOllamaAi(configuration);
+        services.AddQdrantVectorStore(configuration);
+        services.AddValidatedOptions<RagOptions>(configuration, "Rag");
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<RagOptions>>().Value);
+        services.AddApplication();
+        services.AddSingleton<IngestionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<IngestionService>());
         return services;
     }
 }

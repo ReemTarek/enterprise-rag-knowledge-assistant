@@ -54,6 +54,7 @@ public static class DependencyInjection
         // Needs OllamaOptions (AddOllamaAi), RagOptions and IVectorStore (AddQdrantVectorStore) in the host: resolved only by the
         // hosts that index or query (the API answer endpoint and the Worker), not at startup.
         services.AddScoped<IndexConfigurationService>();
+        services.AddScoped<IndexDocumentVersionHandler>();
         return services;
     }
 }

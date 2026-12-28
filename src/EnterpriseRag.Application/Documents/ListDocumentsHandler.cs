@@ -56,9 +56,10 @@ public sealed class ListDocumentsHandler(IAppDbContext db, IAsyncQueryExecutor q
                 : d.Versions.OrderByDescending(v => v.VersionNumber).Select(v => (DocumentVersionStatus?)v.Status).FirstOrDefault())
              == status;
 
-    // A document whose only version failed: it has no current version (nothing ever succeeded) and one Failed version.
+    // A document whose only version failed to UPLOAD: it has no content hash (nothing was ever stored). A version that was
+    // uploaded and then failed processing (no_text, extraction_failed, ...) has a hash and stays in the normal list with its error code.
     private static Expression<Func<Document, bool>> FailedFirstUpload() =>
-        d => d.Versions.Count() <= 1 && d.Versions.All(v => v.Status == DocumentVersionStatus.Failed) && d.Versions.Any();
+        d => d.Versions.Count() <= 1 && d.Versions.All(v => v.Status == DocumentVersionStatus.Failed && v.Sha256 == null) && d.Versions.Any();
 
     private static Expression<Func<Document, bool>> Not(Expression<Func<Document, bool>> inner) =>
         Expression.Lambda<Func<Document, bool>>(Expression.Not(inner.Body), inner.Parameters);

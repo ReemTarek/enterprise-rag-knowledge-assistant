@@ -13,6 +13,8 @@ public sealed record DocumentDto(
     string Title,
     Guid? CurrentVersionId,
     DocumentVersionStatus Status,
+    string? ErrorCode,
+    string? WarningCode,
     VersionDto? CurrentVersion,
     int VersionCount,
     DateTime CreatedAt,
@@ -24,13 +26,16 @@ public sealed record DocumentDto(
     {
         var current = document.CurrentVersionId is { } id ? document.Versions.FirstOrDefault(v => v.Id == id) : null;
         var latest = document.Versions.MaxBy(v => v.VersionNumber);
-        var status = (current ?? latest)?.Status ?? DocumentVersionStatus.Pending;
+        var described = current ?? latest;
+        var status = described?.Status ?? DocumentVersionStatus.Pending;
         return new DocumentDto(
             document.Id,
             document.KnowledgeBaseId,
             document.Title,
             current?.Id,
             status,
+            described?.ErrorCode,
+            described?.WarningCode,
             current is null ? null : VersionDto.From(current),
             document.Versions.Count,
             document.CreatedAt,
@@ -52,10 +57,11 @@ public sealed record VersionDto(
     string? Sha256,
     DocumentVersionStatus Status,
     string? ErrorCode,
+    string? WarningCode,
     DateTime CreatedAt)
 {
     internal static VersionDto From(DocumentVersion v) =>
-        new(v.Id, v.VersionNumber, v.OriginalFileName, v.ContentType, v.SizeBytes, v.Sha256, v.Status, v.ErrorCode, v.CreatedAt);
+        new(v.Id, v.VersionNumber, v.OriginalFileName, v.ContentType, v.SizeBytes, v.Sha256, v.Status, v.ErrorCode, v.WarningCode, v.CreatedAt);
 }
 
 /// <summary>A downloadable file: the caller streams <see cref="Content"/> to the client and disposes it.</summary>

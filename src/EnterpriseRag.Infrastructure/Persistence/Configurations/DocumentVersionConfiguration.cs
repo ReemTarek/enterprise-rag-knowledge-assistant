@@ -7,6 +7,7 @@ namespace EnterpriseRag.Infrastructure.Persistence.Configurations;
 public sealed class DocumentVersionConfiguration : IEntityTypeConfiguration<DocumentVersion>
 {
     public const string ActiveHashIndexName = "IX_DocumentVersions_KnowledgeBaseId_Sha256";
+    public const string PendingWorkIndexName = "IX_DocumentVersions_Status_CreatedAt_PendingWork";
 
     public void Configure(EntityTypeBuilder<DocumentVersion> builder)
     {
@@ -20,11 +21,19 @@ public sealed class DocumentVersionConfiguration : IEntityTypeConfiguration<Docu
         builder.Property(v => v.Sha256).HasMaxLength(64).IsFixedLength().IsUnicode(false);
         builder.Property(v => v.Status); // int
         builder.Property(v => v.ErrorCode).HasMaxLength(DocumentVersion.MaxErrorCodeLength);
+        builder.Property(v => v.WarningCode).HasMaxLength(DocumentVersion.MaxErrorCodeLength);
+        builder.Property(v => v.ProcessingAttempts).HasDefaultValue(0);
         builder.Property(v => v.RowVersion).IsRowVersion();
         builder.Property(v => v.CreatedBy).HasMaxLength(200);
         builder.Property(v => v.UpdatedBy).HasMaxLength(200);
 
         builder.HasIndex(v => new { v.DocumentId, v.VersionNumber }).IsUnique();
+
+        // The Worker claim and stale-sweep queries only look at versions waiting for (or in) processing: Uploaded, Processing, Failed.
+        // A filtered index keeps them cheap however many Indexed versions pile up.
+        builder.HasIndex(v => new { v.Status, v.CreatedAt })
+            .HasFilter("[Status] IN (2, 3, 5)")
+            .HasDatabaseName(PendingWorkIndexName);
 
         // Duplicate-content backstop for concurrent uploads: one active version per (knowledge base, SHA-256).
         // KnowledgeBaseId is a denormalised copy of the document's (set by Document.AddVersion) because a filtered index

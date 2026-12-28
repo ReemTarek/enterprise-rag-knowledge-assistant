@@ -22,9 +22,8 @@ builder.Services.AddSerilog((services, logger) =>
     }
 });
 
-builder.Services.AddValidatedOptions<AiOptions>(builder.Configuration, "Ai");
-builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
 builder.Services.AddDocumentPurge(builder.Configuration);
+builder.Services.AddIngestion(builder.Configuration);
 
 var host = builder.Build();
 await host.RunAsync();

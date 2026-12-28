@@ -26,9 +26,13 @@ public sealed class FakeEmbeddingService(int dimensions = 1024, string model = "
 
     public List<EmbeddingPurpose> Purposes { get; } = [];
 
+    /// <summary>Runs at the start of every call, before <see cref="FailWith"/> is evaluated (for example to cancel a token mid-run).</summary>
+    public Action? OnCall { get; set; }
+
     public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> inputs, EmbeddingPurpose purpose, CancellationToken ct)
     {
         Interlocked.Increment(ref _callCount);
+        OnCall?.Invoke();
         lock (Purposes)
         {
             Purposes.Add(purpose);

@@ -68,3 +68,6 @@ so a higher role includes the rights of lower ones. The authorization rule lives
 | `NotFoundException` | 404 | missing or not visible |
 | `ConflictException` | 409 | duplicate, last owner, state conflict, unique-key violation |
 | `ConcurrencyConflictException` (subclass of Conflict) | 412 | stale knowledge-base rowversion |
+
+## Indexing lifecycle (Phase 4 Task 6)
+`DocumentVersion`: Uploaded -> Processing (`BeginProcessing`, increments `ProcessingAttempts`, clears error/warning/next attempt) -> Indexed (`CompleteIndexing`: configuration id, chunk count, optional `WarningCode`) or Failed (`FailProcessing(code, nextAttemptAt)`; a null next attempt is final). A Failed version without a stored hash cannot be reprocessed. `Document.StartProcessing/TouchProcessing/MarkVersionIndexed/FailProcessing` drive it; `IndexedVersionId` only moves forward (`MarkVersionIndexed` returns the previous pointer, or null when the pointer did not move, i.e. the run was superseded by a newer indexed version).

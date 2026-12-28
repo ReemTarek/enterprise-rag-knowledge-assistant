@@ -18,6 +18,15 @@ public sealed class InMemoryVectorStore : IVectorStore
     /// <summary>Searches that reached the store (an empty knowledge-base list is not counted).</summary>
     public int SearchCalls => Volatile.Read(ref _searchCalls);
 
+    /// <summary>Every point of a collection (empty when it does not exist), for assertions.</summary>
+    public IReadOnlyList<VectorPoint> Snapshot(string collection)
+    {
+        lock (_gate)
+        {
+            return _collections.TryGetValue(collection, out var c) ? c.Points.Values.OrderBy(p => p.Payload.VersionId).ThenBy(p => p.Payload.ChunkIndex).ToList() : [];
+        }
+    }
+
     /// <summary>When set, every call throws it.</summary>
     public Exception? FailWith { get; set; }
 

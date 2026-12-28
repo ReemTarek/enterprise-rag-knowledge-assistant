@@ -39,5 +39,5 @@ RUN mkdir -p /var/lib/enterprise-rag/documents \
  && chown "$APP_UID:$APP_UID" /var/lib/enterprise-rag/documents \
  && chmod 0750 /var/lib/enterprise-rag/documents
 USER $APP_UID
-# No port and no HEALTHCHECK: the worker exposes no endpoint. Compose uses restart policy; liveness probes can be added with the real job loop.
+# No port: the worker exposes no endpoint. Compose adds a heartbeat-file healthcheck (the indexing loop touches /tmp/worker-heartbeat) and the restart policy.
 ENTRYPOINT ["dotnet", "EnterpriseRag.Worker.dll"]

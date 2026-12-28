@@ -137,10 +137,10 @@ document, version or knowledge base that does not match the route (another knowl
 same 404 as a missing document. The role is checked before the request body is validated or read.
 
 `DocumentDto`: `{ id, knowledgeBaseId, title, currentVersionId, status, currentVersion, versionCount, createdAt, updatedAt,
-rowVersion, versions }`. `status` is the status of the current version (the latest one when none is current); `versions`
+rowVersion, versions, errorCode, warningCode }`. `status` is the status of the current version (the latest one when none is current); `versions`
 (newest first) is only filled by the details route. `VersionDto`: `{ id, versionNumber, originalFileName, contentType, sizeBytes,
-sha256, status, errorCode, createdAt }`; storage keys are never exposed. Responses carry `ETag: "<rowVersion>"`.
-Phase 3 versions stop at `Uploaded` (text extraction and indexing arrive in Phase 4).
+sha256, status, errorCode, warningCode, createdAt }`; storage keys are never exposed. Responses carry `ETag: "<rowVersion>"`.
+The Worker moves a version Uploaded -> Processing -> Indexed or Failed (`errorCode` is a safe reason such as `no_text`, `extraction_failed`, `embedding_unavailable`, `index_mismatch`). `warningCode` is set on an Indexed version when extraction quality is doubtful (`arabic_pdf_low_quality`). `errorCode`/`warningCode` on `DocumentDto` come from the current (else latest) version. A "failed first upload" (hidden unless `includeFailed`) is a document whose only version is Failed and has no stored content (`sha256` null); a document that failed while processing (e.g. `no_text`) appears in the normal list.
 
 | Method and route | Min role | Request | Response |
 |---|---|---|---|
