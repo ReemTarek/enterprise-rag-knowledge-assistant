@@ -55,6 +55,7 @@ public static class DependencyInjection
         // hosts that index or query (the API answer endpoint and the Worker), not at startup.
         services.AddScoped<IndexConfigurationService>();
         services.AddScoped<IndexDocumentVersionHandler>();
+        services.AddScoped<ReconcileVectorsHandler>();
         return services;
     }
 }

@@ -54,6 +54,11 @@ public sealed class InMemoryAppDbContext : IAppDbContext
 
     public IQueryable<DocumentChunk> DocumentChunks => _documentChunks.AsQueryable();
 
+    public Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) =>
+        Task.FromResult(_documentChunks.RemoveAll(c => c.DocumentId == documentId));
+
+    public IQueryable<KnowledgeBase> AllKnowledgeBases => _knowledgeBases.AsQueryable();
+
     public Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
         Task.FromResult(_documentChunks.RemoveAll(c => c.VersionId == versionId && c.IndexConfigurationId == indexConfigurationId));
 
@@ -128,7 +133,7 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     {
         if (SaveFailures.TryDequeue(out var failure))
         {
-            if (failure is ConflictException)
+            if (failure is ConflictException or DependencyUnavailableException) // the EF context clears its change tracker for both
             {
                 _documents = _committedDocuments.Select(Clone).ToList();
             }

@@ -226,8 +226,9 @@ services:
     # 4 KiB per chunk) are held while embedding. Jobs run one at a time, so a few hundred MiB is the worst case; 1 GiB leaves
     # headroom and turns an allocation bomb into an out-of-memory kill of this container (restarted by the policy), not of the host.
     mem_limit: 1g
-    # Liveness: the indexing loop (and a 30 s timer during long jobs) touches /tmp/worker-heartbeat; the file must be newer than
-    # 2 minutes. A hung or deadlocked process stops touching it and shows as unhealthy.
+    # Process liveness (not loop progress): a 30 s timer and every loop pass touch /tmp/worker-heartbeat; the file must be newer than
+    # 2 minutes. A dead or fully frozen process stops touching it and shows as unhealthy; a loop stuck on one call does not (the
+    # stale sweep handles that: versions without proof of life for Ingestion__ClaimTimeoutMinutes become worker_lost).
     healthcheck:
       test: ["CMD-SHELL", "test -n \"$$(find /tmp/worker-heartbeat -mmin -2 2>/dev/null)\""]
       interval: 30s

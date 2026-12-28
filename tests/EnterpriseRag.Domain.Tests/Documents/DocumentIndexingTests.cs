@@ -195,4 +195,59 @@ public class DocumentIndexingTests
         doc.MarkVersionIndexed(v.Id, ConfigId, 1);
         Assert.Throws<DomainException>(() => doc.TouchProcessing(v.Id, Now.AddMinutes(4)));
     }
+
+    [Fact]
+    public void RejectDuplicateContent_FromUploaded_FailsTerminally_WithoutCountingAnAttempt()
+    {
+        var doc = NewDoc();
+        var v = AddUploaded(doc);
+
+        doc.RejectDuplicateContent(v.Id, "duplicate_content");
+
+        Assert.Equal(DocumentVersionStatus.Failed, v.Status);
+        Assert.Equal("duplicate_content", v.ErrorCode);
+        Assert.Null(v.NextAttemptAt);
+        Assert.Equal(0, v.ProcessingAttempts);
+    }
+
+    [Fact]
+    public void RejectDuplicateContent_FromTransientlyFailed_RemovesTheRetry()
+    {
+        var doc = NewDoc();
+        var v = AddProcessing(doc);
+        doc.FailProcessing(v.Id, "embedding_unavailable", Now.AddSeconds(30));
+
+        doc.RejectDuplicateContent(v.Id, "duplicate_content");
+
+        Assert.Equal("duplicate_content", v.ErrorCode);
+        Assert.Null(v.NextAttemptAt);
+        Assert.Equal(1, v.ProcessingAttempts);
+    }
+
+    [Fact]
+    public void RejectDuplicateContent_FromProcessingOrIndexed_Throws()
+    {
+        var doc = NewDoc();
+        var processing = AddProcessing(doc);
+        Assert.Throws<DomainException>(() => doc.RejectDuplicateContent(processing.Id, "duplicate_content"));
+        doc.MarkVersionIndexed(processing.Id, ConfigId, 1);
+        Assert.Throws<DomainException>(() => doc.RejectDuplicateContent(processing.Id, "duplicate_content"));
+        Assert.Throws<DomainException>(() => doc.RejectDuplicateContent(processing.Id, "Not A Code"));
+    }
+
+    [Fact]
+    public void MarkVersionReindexed_MovesAnIndexedVersionToTheNewConfiguration_AndNothingElse()
+    {
+        var doc = NewDoc();
+        var v = AddProcessing(doc);
+        doc.MarkVersionIndexed(v.Id, ConfigId, 4);
+        var next = Guid.NewGuid();
+
+        doc.MarkVersionReindexed(v.Id, next);
+
+        Assert.Equal(next, v.IndexConfigurationId);
+        Assert.Equal((DocumentVersionStatus.Indexed, 4, v.Id), (v.Status, v.ChunkCount, doc.IndexedVersionId));
+        var uploaded = AddUploaded(doc);
+        Assert.Throws<DomainException>(() => doc.MarkVersionReindexed(uploaded.Id, next));
+    }
 }

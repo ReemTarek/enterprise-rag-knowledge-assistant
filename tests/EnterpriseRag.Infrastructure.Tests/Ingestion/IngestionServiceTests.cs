@@ -225,6 +225,39 @@ public sealed class IngestionServiceTests(SqlServerFixture fixture) : IDisposabl
     }
 
     [Fact]
+    public async Task IngestionService_AfterTheSweepFailsAVersionForGood_ItsActiveVectorsAreRemoved()
+    {
+        var connection = await NewDatabaseAsync();
+        var first = await AddTxtAsync(connection, "the first document creates the index");
+        await using var sp = Provider(connection);
+        var service = sp.GetRequiredService<IngestionService>();
+        await service.RunOnceAsync(CancellationToken.None);
+        var lost = await AddTxtAsync(connection, "a worker died while indexing this one", first.Kb);
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var config = await db.IndexConfigurations.AsNoTracking().SingleAsync();
+            // The last attempt crashed right after the vectors were activated: Processing, attempts used up, silent for an hour.
+            await db.DocumentVersions.Where(v => v.Id == lost.Version).ExecuteUpdateAsync(s => s
+                .SetProperty(v => v.Status, DocumentVersionStatus.Processing)
+                .SetProperty(v => v.ProcessingAttempts, 3)
+                .SetProperty(v => v.ProcessingStartedAt, Start.AddHours(-1)));
+            await _vectors.UpsertAsync(config.CollectionName, [new VectorPoint(Guid.NewGuid(), new float[16],
+                new ChunkPayload(lost.Kb, lost.Doc, lost.Version, 0, IsActive: true, "text", null, null, null))], CancellationToken.None);
+            Assert.Equal(1, await _vectors.CountByVersionAsync(config.CollectionName, lost.Version, CancellationToken.None));
+        }
+
+        _clock.UtcNow = Start.AddMinutes(2);
+        await service.RunOnceAsync(CancellationToken.None); // housekeeping: sweep, then reconcile
+
+        var version = await VersionAsync(sp, lost.Version);
+        Assert.Equal((DocumentVersionStatus.Failed, FailureReasonCodes.WorkerLost), (version.Status, version.ErrorCode));
+        await using var scope2 = sp.CreateAsyncScope();
+        var collection = (await scope2.ServiceProvider.GetRequiredService<AppDbContext>().IndexConfigurations.AsNoTracking().SingleAsync()).CollectionName;
+        Assert.Equal(0, await _vectors.CountByVersionAsync(collection, lost.Version, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task IngestionService_Cancellation_LeavesProcessingForTheSweep()
     {
         var connection = await NewDatabaseAsync();
@@ -380,5 +413,44 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
                 owner._entries.Add(new Entry(logLevel, formatter(state, exception), exception?.ToString()));
             }
         }
+    }
+}
+
+public sealed class IngestionStartupValidationTests
+{
+    private static ServiceProvider Provider(string claimMinutes)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:ConnectionString"] = "Server=127.0.0.1,1;Database=x;User Id=sa;Password=x;Encrypt=False",
+            ["Storage:Provider"] = "Local",
+            ["Storage:Local:RootPath"] = Path.Combine(Path.GetTempPath(), "rag-validation-" + Guid.NewGuid().ToString("N")),
+            ["Ai:Ollama:EmbeddingDimensions"] = "16",
+            ["Ingestion:ClaimTimeoutMinutes"] = claimMinutes,
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDocumentPurge(configuration);
+        services.AddIngestion(configuration);
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public void ClaimTimeoutBelowExtractionPlusEmbeddingBatch_FailsOptionsValidation()
+    {
+        using var sp = Provider("5");
+
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(
+            () => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<EnterpriseRag.Shared.Options.IngestionOptions>>().Value);
+
+        Assert.Contains("ClaimTimeoutMinutes", ex.Message);
+    }
+
+    [Fact]
+    public void DefaultTimeouts_PassOptionsValidation()
+    {
+        using var sp = Provider("15");
+
+        Assert.Equal(15, sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<EnterpriseRag.Shared.Options.IngestionOptions>>().Value.ClaimTimeoutMinutes);
     }
 }

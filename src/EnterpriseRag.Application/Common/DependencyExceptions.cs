@@ -32,11 +32,17 @@ public static class FailureReasonCodes
     public const string IndexMismatch = "index_mismatch";
     public const string Unexpected = "processing_error";
 
+    /// <summary>The SQL database failed or timed out (a transient infrastructure problem, never a property of the document).</summary>
+    public const string DatabaseUnavailable = "database_unavailable";
+
+    /// <summary>The same content is already active in the knowledge base; the version can never be indexed and is not retried.</summary>
+    public const string DuplicateContent = "duplicate_content";
+
     /// <summary>Chat adapter code for <see cref="DependencyUnavailableException"/>; not an ingestion failure code.</summary>
     public const string ChatUnavailable = "chat_unavailable";
 
     /// <summary>Transient codes are retried automatically (bounded); the others fail the version for good.</summary>
-    public static readonly IReadOnlyList<string> TransientCodes = [EmbeddingUnavailable, VectorStoreUnavailable, Timeout, WorkerLost, IndexMismatch];
+    public static readonly IReadOnlyList<string> TransientCodes = [EmbeddingUnavailable, VectorStoreUnavailable, Timeout, WorkerLost, IndexMismatch, DatabaseUnavailable];
 
     public static bool IsTransient(string code) =>
         TransientCodes.Contains(code);

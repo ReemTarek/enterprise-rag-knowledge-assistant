@@ -43,8 +43,15 @@ public sealed class FaultInjectingVectorStore(IVectorStore inner) : IVectorStore
 
     public int Calls(string operation) => _calls.GetValueOrDefault(operation);
 
+    /// <summary>Every SetActive call in order: (version, isActive).</summary>
+    public List<(Guid VersionId, bool IsActive)> ActiveLog { get; } = [];
+
+    /// <summary>Every operation name in call order (for ordering assertions).</summary>
+    public List<string> Log { get; } = [];
+
     private void Enter(string operation)
     {
+        Log.Add(operation);
         _calls[operation] = _calls.GetValueOrDefault(operation) + 1;
         Before?.Invoke(operation, _calls[operation]);
     }
@@ -75,6 +82,7 @@ public sealed class FaultInjectingVectorStore(IVectorStore inner) : IVectorStore
 
     public Task SetActiveAsync(string collection, Guid versionId, bool isActive, CancellationToken ct)
     {
+        ActiveLog.Add((versionId, isActive));
         Enter(nameof(SetActiveAsync));
         return inner.SetActiveAsync(collection, versionId, isActive, ct);
     }

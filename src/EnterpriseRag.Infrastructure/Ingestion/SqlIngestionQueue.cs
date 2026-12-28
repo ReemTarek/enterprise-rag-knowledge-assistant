@@ -18,11 +18,29 @@ namespace EnterpriseRag.Infrastructure.Ingestion;
 public sealed class SqlIngestionQueue(AppDbContext db, IngestionOptions options) : IIngestionQueue
 {
     private const int CandidatesPerClaim = 25;
+    private const int MaxRounds = 20;
 
     public async Task<IngestionJob?> ClaimNextAsync(DateTime utcNow, CancellationToken ct)
     {
+        // A window of candidates can consist entirely of versions that are rejected as duplicates (terminal, so they leave the
+        // candidate set); then the next window is read, bounded so a pathological backlog cannot keep one pass busy forever.
+        for (var round = 0; round < MaxRounds; round++)
+        {
+            var (job, rejected) = await ClaimFromWindowAsync(utcNow, ct);
+            if (job is not null || rejected == 0)
+            {
+                return job;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<(IngestionJob? Job, int Rejected)> ClaimFromWindowAsync(DateTime utcNow, CancellationToken ct)
+    {
         var transient = FailureReasonCodes.TransientCodes.ToArray();
         var maxAttempts = options.MaxAttempts;
+        var rejected = 0;
 
         var candidates = await (
             from v in db.DocumentVersions.AsNoTracking()
@@ -54,16 +72,47 @@ public sealed class SqlIngestionQueue(AppDbContext db, IngestionOptions options)
             {
                 document.StartProcessing(version.Id, utcNow);
                 await db.SaveChangesAsync(ct);
-                return new IngestionJob(candidate.KnowledgeBaseId, candidate.DocumentId, candidate.Id, version.ProcessingAttempts);
+                return (new IngestionJob(candidate.KnowledgeBaseId, candidate.DocumentId, candidate.Id, version.ProcessingAttempts), rejected);
+            }
+            catch (ConflictException ex) when (ex.Message == AppDbContext.DuplicateDocumentContentMessage)
+            {
+                // The content hash is active in this knowledge base through another version: this one can never be indexed.
+                // Failing it terminally takes it out of the candidate set; skipping it would block the queue head forever.
+                db.ChangeTracker.Clear();
+                if (await RejectDuplicateAsync(candidate.DocumentId, candidate.Id, utcNow, ct))
+                {
+                    rejected++;
+                }
             }
             catch (ConflictException)
             {
-                // Lost the race (row version) or the content hash is already active in this knowledge base: next candidate.
-                db.ChangeTracker.Clear();
+                db.ChangeTracker.Clear(); // lost the race for this version (row version): next candidate
             }
         }
 
-        return null;
+        return (null, rejected);
+    }
+
+    private async Task<bool> RejectDuplicateAsync(Guid documentId, Guid versionId, DateTime utcNow, CancellationToken ct)
+    {
+        try
+        {
+            var document = await db.Documents.Include(d => d.Versions).SingleOrDefaultAsync(d => d.Id == documentId, ct);
+            var version = document?.Versions.FirstOrDefault(v => v.Id == versionId);
+            if (document is null || version is null || !IsEligible(version, utcNow))
+            {
+                return false;
+            }
+
+            document.RejectDuplicateContent(versionId, FailureReasonCodes.DuplicateContent);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (ConflictException)
+        {
+            db.ChangeTracker.Clear(); // someone else changed it: it is no longer a stuck candidate of ours
+            return false;
+        }
     }
 
     public async Task<int> RequeueStaleAsync(DateTime utcNow, TimeSpan claimTimeout, CancellationToken ct)

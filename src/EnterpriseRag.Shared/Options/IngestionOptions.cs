@@ -34,6 +34,14 @@ public sealed class IngestionOptions
     [Range(1, 3600)]
     public int ExtractionTimeoutSeconds { get; set; } = 120;
 
-    /// <summary>File touched by the Worker loop for the container healthcheck; empty disables it.</summary>
+    /// <summary>The reconcile pass looks at documents with any processing activity or deletion within this many hours.</summary>
+    [Range(1, 8760)]
+    public int OrphanWindowHours { get; set; } = 72;
+
+    /// <summary>Minimum minutes between reconcile passes (a pass also runs right after a stale sweep failed or re-queued something).</summary>
+    [Range(1, 1440)]
+    public int ReconcileIntervalMinutes { get; set; } = 10;
+
+    /// <summary>File touched by the Worker process for the container healthcheck; empty disables it. Proves process and thread-pool liveness only, not loop progress.</summary>
     public string HeartbeatPath { get; set; } = "/tmp/worker-heartbeat";
 }

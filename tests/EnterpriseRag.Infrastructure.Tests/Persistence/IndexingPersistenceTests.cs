@@ -302,6 +302,9 @@ public sealed class IndexingPersistenceTests(SqlServerFixture fixture)
         public IQueryable<Document> AllDocuments => inner.AllDocuments;
         public IQueryable<IndexConfiguration> IndexConfigurations => inner.IndexConfigurations;
         public IQueryable<DocumentChunk> DocumentChunks => inner.DocumentChunks;
+        public IQueryable<KnowledgeBase> AllKnowledgeBases => inner.AllKnowledgeBases;
+
+        public Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) => inner.RemoveChunksOfDocumentAsync(documentId, ct);
 
         public Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
             inner.RemoveChunksOfVersionAsync(versionId, indexConfigurationId, ct);

@@ -322,4 +322,79 @@ public sealed class SqlIngestionQueueTests(SqlServerFixture fixture)
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.Contains("AddIndexingState", await db.Database.GetAppliedMigrationsAsync().ContinueWith(t => string.Join(',', t.Result)));
     }
+
+    private static readonly string SharedHash = new('d', 64);
+
+    /// <summary>
+    /// A version that failed transiently and is due for a retry, whose content (hash) became active in the same knowledge base in
+    /// the meantime through another version: claiming it would violate the unique active-hash index every single time.
+    /// </summary>
+    private async Task<Seeded> AddDuplicateRetryAsync(ServiceProvider sp, Guid kbId, DateTime createdAt)
+    {
+        var seeded = await AddVersionAsync(sp, kbId, DocumentVersionStatus.Uploaded, createdAt, (doc, id) =>
+        {
+            doc.StartProcessing(id, Now.AddMinutes(-30));
+            doc.FailProcessing(id, FailureReasonCodes.EmbeddingUnavailable, Now.AddSeconds(-1));
+        });
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.DocumentVersions.Where(v => v.Id == seeded.VersionId).ExecuteUpdateAsync(s => s.SetProperty(v => v.Sha256, SharedHash).SetProperty(v => v.CreatedAt, createdAt));
+        return seeded;
+    }
+
+    private async Task<Seeded> AddActiveHolderAsync(ServiceProvider sp, Guid kbId)
+    {
+        var holder = await AddVersionAsync(sp, kbId, DocumentVersionStatus.Uploaded, Now, (doc, id) => doc.StartProcessing(id, Now));
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.DocumentVersions.Where(v => v.Id == holder.VersionId).ExecuteUpdateAsync(s => s.SetProperty(v => v.Sha256, SharedHash));
+        return holder;
+    }
+
+    [Fact]
+    public async Task Claim_RetryWhoseContentIsActiveElsewhere_IsRejectedAsDuplicateContent_NotSkippedForever()
+    {
+        await using var sp = await MigratedAsync();
+        var kb = await AddKnowledgeBaseAsync(sp);
+        var duplicate = await AddDuplicateRetryAsync(sp, kb.Id, Now.AddHours(-1));
+        await AddActiveHolderAsync(sp, kb.Id);
+
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            Assert.Null(await Queue(scope).ClaimNextAsync(Now, CancellationToken.None));
+        }
+
+        var stored = await ReadAsync(sp, duplicate.VersionId);
+        Assert.Equal((DocumentVersionStatus.Failed, FailureReasonCodes.DuplicateContent, 1), (stored.Status, stored.ErrorCode, stored.ProcessingAttempts));
+        Assert.Null(stored.NextAttemptAt);
+
+        await using var again = sp.CreateAsyncScope();
+        Assert.Null(await Queue(again).ClaimNextAsync(Now.AddHours(1), CancellationToken.None)); // terminal: never a candidate again
+        Assert.Equal(1, (await ReadAsync(sp, duplicate.VersionId)).ProcessingAttempts);
+    }
+
+    [Fact]
+    public async Task Claim_ManyDuplicateRetries_DoNotStarveAGoodVersionBehindThem()
+    {
+        await using var sp = await MigratedAsync();
+        var kb = await AddKnowledgeBaseAsync(sp);
+        var duplicates = new List<Seeded>();
+        for (var i = 0; i < 30; i++) // more than one claim window of candidates (25)
+        {
+            duplicates.Add(await AddDuplicateRetryAsync(sp, kb.Id, Now.AddHours(-2).AddMinutes(i)));
+        }
+
+        await AddActiveHolderAsync(sp, kb.Id);
+        var good = await AddVersionAsync(sp, kb.Id, DocumentVersionStatus.Uploaded, Now);
+        await SetCreatedAtAsync(sp, good.VersionId, Now.AddMinutes(-1));
+
+        await using var scope = sp.CreateAsyncScope();
+        var job = await Queue(scope).ClaimNextAsync(Now, CancellationToken.None);
+
+        Assert.Equal(new IngestionJob(kb.Id, good.DocumentId, good.VersionId, 1), job);
+        foreach (var duplicate in duplicates)
+        {
+            Assert.Equal(FailureReasonCodes.DuplicateContent, (await ReadAsync(sp, duplicate.VersionId)).ErrorCode);
+        }
+    }
 }

@@ -155,6 +155,27 @@ public partial class Document : SoftDeletableEntity
         return previous;
     }
 
+    /// <summary>
+    /// Uploaded or Failed to Failed with a terminal reason: the content is already active in this knowledge base (another version
+    /// holds the unique hash), so this version can never be indexed and must not be claimed again. The attempt counter is untouched.
+    /// </summary>
+    public void RejectDuplicateContent(Guid versionId, string reasonCode)
+    {
+        if (reasonCode is null || !ErrorCodeRegex().IsMatch(reasonCode))
+        {
+            throw new DomainException("Error code must be 1-64 characters of [a-z0-9_].");
+        }
+
+        Find(versionId).RejectDuplicate(reasonCode);
+    }
+
+    /// <summary>
+    /// An Indexed version was re-embedded under another index configuration (a model-change rebuild): points it at the new one.
+    /// Status, pointer and chunk count are unchanged.
+    /// </summary>
+    public void MarkVersionReindexed(Guid versionId, Guid indexConfigurationId) =>
+        Find(versionId).MoveToIndexConfiguration(indexConfigurationId);
+
     /// <summary>Processing to Failed with a stable reason code; <paramref name="nextAttemptAt"/> null means no automatic retry.</summary>
     public void FailProcessing(Guid versionId, string reasonCode, DateTime? nextAttemptAt)
     {

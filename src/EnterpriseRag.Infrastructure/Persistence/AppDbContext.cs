@@ -49,6 +49,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     Task<int> IAppDbContext.RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
         DocumentChunks.Where(c => c.VersionId == versionId && c.IndexConfigurationId == indexConfigurationId).ExecuteDeleteAsync(ct);
 
+    Task<int> IAppDbContext.RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) =>
+        DocumentChunks.Where(c => c.DocumentId == documentId).ExecuteDeleteAsync(ct);
+
+    // Purge only: bypasses the soft-delete filter.
+    IQueryable<KnowledgeBase> IAppDbContext.AllKnowledgeBases => KnowledgeBases.IgnoreQueryFilters();
+
     IQueryable<AuditLog> IAppDbContext.AuditLogs => AuditLogs;
 
     // Whole aggregates (versions always loaded); the soft-delete filter applies.
@@ -128,6 +134,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                     : sql.Message.Contains(DocumentVersionConfiguration.ActiveHashIndexName, StringComparison.Ordinal)
                         ? DuplicateDocumentContentMessage
                         : "The record conflicts with an existing record.");
+        }
+        catch (Exception ex) when (DatabaseFailures.IsDatabaseFailure(ex))
+        {
+            // Not a conflict: the statement failed or the server is unreachable. Retryable infrastructure error, not a document problem.
+            ChangeTracker.Clear();
+            _clientPreconditioned.Clear();
+            throw DatabaseFailures.ToDependencyUnavailable(ex);
         }
     }
 

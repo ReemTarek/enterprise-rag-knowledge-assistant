@@ -568,4 +568,104 @@ public sealed class IndexDocumentVersionTests
 
         Assert.True(Version(Doc(doc.Id), job.VersionId).ProcessingStartedAt > started!.Value.AddMinutes(10));
     }
+
+    [Fact]
+    public async Task Index_StaleRunAfterTheSweepAndAReclaim_IsSkipped_AndWritesNothing()
+    {
+        var (doc, oldJob) = await UploadedAndClaimedAsync();
+        // The old run stalled; the stale sweep failed it as worker_lost and a new claim (attempt 2) owns the version now.
+        Doc(doc.Id).FailProcessing(oldJob.VersionId, FailureReasonCodes.WorkerLost, _h.Clock.UtcNow);
+        await _h.Db.SaveChangesAsync(CancellationToken.None);
+        var newJob = await ClaimAsync(doc, Version(Doc(doc.Id), oldJob.VersionId));
+        Assert.Equal(2, newJob.Attempt);
+        var savesBefore = _h.Db.SaveCount;
+
+        var outcome = await Handler().HandleAsync(oldJob, CancellationToken.None); // the old run wakes up
+
+        Assert.Equal(IndexOutcomeKind.Skipped, outcome.Kind);
+        Assert.Equal(0, _processor.CallCount);
+        Assert.Equal(0, _embeddings.CallCount);
+        Assert.Equal(0, _vectors.Calls(nameof(IVectorStore.UpsertAsync)));
+        Assert.Empty(_vectors.ActiveLog);
+        Assert.Equal(savesBefore, _h.Db.SaveCount);
+        var version = Version(Doc(doc.Id), oldJob.VersionId);
+        Assert.Equal(DocumentVersionStatus.Processing, version.Status);
+        Assert.Equal(2, version.ProcessingAttempts);
+        Assert.Empty(_h.Db.DocumentChunks.Where(c => c.VersionId == oldJob.VersionId));
+    }
+
+    [Fact]
+    public async Task Index_SupersededVersion_NeverActivatesItsVectors()
+    {
+        var doc = _h.AddDocument(_kbId, "Policy", DocumentVersionStatus.Uploaded);
+        var v1 = doc.Versions.Single();
+        var v2 = AddUploadedVersion(doc);
+        var job1 = await ClaimAsync(doc, v1);
+        var job2 = await ClaimAsync(doc, v2);
+        await Handler().HandleAsync(job2, CancellationToken.None);
+        _vectors.ActiveLog.Clear();
+
+        await Handler().HandleAsync(job1, CancellationToken.None); // the older version finishes after the newer one
+
+        Assert.DoesNotContain(_vectors.ActiveLog, e => e.VersionId == v1.Id && e.IsActive);
+        Assert.Equal(v2.Id, Doc(doc.Id).IndexedVersionId);
+    }
+
+    [Fact]
+    public async Task Index_TimeoutException_IsRetryable_WithTheTimeoutCode()
+    {
+        var (doc, job) = await UploadedAndClaimedAsync();
+        _processor.FailWith = new TimeoutException("db or extraction took too long TOP-SECRET");
+
+        var outcome = await Handler().HandleAsync(job, CancellationToken.None);
+
+        Assert.Equal(FailureReasonCodes.Timeout, outcome.Code);
+        Assert.NotNull(Version(Doc(doc.Id), job.VersionId).NextAttemptAt);
+    }
+
+    [Fact]
+    public async Task Index_TransientDatabaseFailureAtTheFinalSave_StaysRetryable_AndLeavesNoActivePoints()
+    {
+        var (doc, job) = await UploadedAndClaimedAsync();
+        _vectors.Before = (op, _) =>
+        {
+            if (op == nameof(IVectorStore.SetActiveAsync))
+            {
+                _h.Db.SaveFailures.Enqueue(new DependencyUnavailableException(FailureReasonCodes.DatabaseUnavailable)); // the next save (the final one) fails
+            }
+        };
+
+        var outcome = await Handler().HandleAsync(job, CancellationToken.None);
+
+        Assert.Equal(new IndexOutcome(IndexOutcomeKind.Failed, FailureReasonCodes.DatabaseUnavailable), outcome);
+        var version = Version(Doc(doc.Id), job.VersionId);
+        Assert.Equal(DocumentVersionStatus.Failed, version.Status);
+        Assert.Equal(FailureReasonCodes.DatabaseUnavailable, version.ErrorCode);
+        Assert.NotNull(version.NextAttemptAt);
+        Assert.Null(Doc(doc.Id).IndexedVersionId);
+        Assert.All(_store.Snapshot(Collection()), p => Assert.False(p.Payload.IsActive)); // activated before the save: switched off again
+    }
+
+    [Fact]
+    public async Task Index_TransientDatabaseFailures_AreBoundedByMaxAttempts()
+    {
+        var (doc, job) = await UploadedAndClaimedAsync();
+        _processor.FailWith = new DependencyUnavailableException(FailureReasonCodes.DatabaseUnavailable);
+        var current = job;
+        for (var attempt = 1; attempt <= _ingestion.MaxAttempts; attempt++)
+        {
+            await Handler().HandleAsync(current, CancellationToken.None);
+            var v = Version(Doc(doc.Id), job.VersionId);
+            Assert.Equal(attempt < _ingestion.MaxAttempts, v.NextAttemptAt is not null);
+            if (attempt < _ingestion.MaxAttempts)
+            {
+                current = await ClaimAsync(doc, v);
+            }
+        }
+
+        var last = Version(Doc(doc.Id), job.VersionId);
+        Assert.Equal(DocumentVersionStatus.Failed, last.Status);
+        Assert.Equal(FailureReasonCodes.DatabaseUnavailable, last.ErrorCode);
+        Assert.Null(last.NextAttemptAt);
+    }
 }

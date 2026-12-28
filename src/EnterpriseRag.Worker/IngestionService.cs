@@ -35,6 +35,7 @@ public sealed class IngestionService(
 
     private DateTime _lastHousekeeping = DateTime.MinValue;
     private DateTime _lastPausedLog = DateTime.MinValue;
+    private DateTime _lastReconcile = DateTime.MinValue;
 
     /// <summary>One pass. Exposed for tests; <see cref="ExecuteAsync"/> repeats it.</summary>
     public async Task<IngestionIteration> RunOnceAsync(CancellationToken ct)
@@ -51,7 +52,12 @@ public sealed class IngestionService(
         if (housekeeping)
         {
             _lastHousekeeping = now;
-            await SweepAsync(now, ct);
+            var swept = await SweepAsync(now, ct);
+            if (swept > 0 || now - _lastReconcile >= TimeSpan.FromMinutes(options.ReconcileIntervalMinutes))
+            {
+                _lastReconcile = now;
+                await ReconcileAsync(ct);
+            }
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -134,7 +140,8 @@ public sealed class IngestionService(
         }
     }
 
-    private async Task SweepAsync(DateTime now, CancellationToken ct)
+    /// <summary>Returns how many stale versions the sweep re-queued or failed (0 when it failed itself).</summary>
+    private async Task<int> SweepAsync(DateTime now, CancellationToken ct)
     {
         try
         {
@@ -145,10 +152,34 @@ public sealed class IngestionService(
             {
                 logger.LogWarning("Stale sweep marked {Count} abandoned document versions as {Code}", requeued, FailureReasonCodes.WorkerLost);
             }
+
+            return requeued;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError("Stale sweep failed ({ExceptionType}); retrying next minute", ex.GetType().Name);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Removes or switches off the vectors of versions that must not be queryable (a stale sweep's final worker_lost, supersede
+    /// leftovers, deleted documents). An outage only means "again at the next pass"; SQL state is never changed by it.
+    /// </summary>
+    private async Task ReconcileAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<ReconcileVectorsHandler>().HandleAsync(ct);
+            if (result.VersionsCleaned > 0 || result.Failures > 0)
+            {
+                logger.LogInformation("Vector reconcile cleaned {Cleaned} versions with {Failures} failures", result.VersionsCleaned, result.Failures);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError("Vector reconcile failed ({ExceptionType}); retrying at the next pass", ex.GetType().Name);
         }
     }
 

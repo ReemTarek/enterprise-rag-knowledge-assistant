@@ -171,6 +171,28 @@ public class DocumentVersion : AuditableEntity
         WarningCode = warningCode;
     }
 
+    internal void RejectDuplicate(string errorCode)
+    {
+        if (Status is not (DocumentVersionStatus.Uploaded or DocumentVersionStatus.Failed) || Sha256 is null)
+        {
+            throw new DomainException("Only an uploaded or failed version with content can be rejected as a duplicate.");
+        }
+
+        Status = DocumentVersionStatus.Failed;
+        ErrorCode = errorCode;
+        NextAttemptAt = null;
+    }
+
+    internal void MoveToIndexConfiguration(Guid indexConfigurationId)
+    {
+        if (Status != DocumentVersionStatus.Indexed || indexConfigurationId == Guid.Empty)
+        {
+            throw new DomainException("Only an indexed version can move to another index configuration.");
+        }
+
+        IndexConfigurationId = indexConfigurationId;
+    }
+
     internal void FailProcessing(string errorCode, DateTime? nextAttemptAt)
     {
         TransitionTo(DocumentVersionStatus.Failed);

@@ -39,6 +39,8 @@ public static class WorkerRegistration
         services.AddOllamaAi(configuration);
         services.AddQdrantVectorStore(configuration);
         services.AddValidatedOptions<RagOptions>(configuration, "Rag");
+        // Cross-option rule: the stale-sweep timeout must exceed extraction plus one embedding batch (runs at startup).
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IngestionOptions>, IngestionTimingValidator>();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<RagOptions>>().Value);
         services.AddApplication();
         services.AddSingleton<IngestionService>();

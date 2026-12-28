@@ -46,6 +46,12 @@ public interface IAppDbContext
     /// </summary>
     Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct);
 
+    /// <summary>Deletes, immediately and without tracking, every chunk row of a document under every index configuration (delete and purge). Returns the number of rows deleted.</summary>
+    Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct);
+
+    /// <summary>Every knowledge base INCLUDING soft-deleted ones (members not loaded). For the system purge only - never use it to serve a user request.</summary>
+    IQueryable<KnowledgeBase> AllKnowledgeBases { get; }
+
     void Add<T>(T entity) where T : class;
 
     /// <summary>

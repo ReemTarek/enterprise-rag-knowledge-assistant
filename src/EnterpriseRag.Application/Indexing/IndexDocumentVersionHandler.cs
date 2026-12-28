@@ -272,9 +272,16 @@ public sealed class IndexDocumentVersionHandler(
                 continue;
             }
 
-            if (nextAttempt is null && index is not null)
+            if (index is not null)
             {
-                await DiscardAsync(index, job.VersionId, index.Id, ct); // final: leave no inactive vectors behind
+                if (nextAttempt is null)
+                {
+                    await DiscardAsync(index, job.VersionId, index.Id, ct); // final: leave no vectors behind
+                }
+                else
+                {
+                    await DeactivateAsync(index, job.VersionId, ct); // retry later: the points must not stay queryable meanwhile
+                }
             }
 
             await audit.LogAsync(AuditActions.DocumentIndexFailed, AuditTargets.Document, job.DocumentId.ToString(),
@@ -318,6 +325,22 @@ public sealed class IndexDocumentVersionHandler(
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
         {
             // The points are inactive (never queryable) and are overwritten or removed by a later run; nothing to report.
+        }
+    }
+
+    /// <summary>
+    /// Best-effort: switches a failed run's points off (this run may have activated them just before its final save failed).
+    /// An outage here is repaired by the reconcile pass; the SQL state change that was already saved is never undone.
+    /// </summary>
+    private async Task DeactivateAsync(ActiveIndex index, Guid versionId, CancellationToken ct)
+    {
+        try
+        {
+            await vectors.SetActiveAsync(index.Collection, versionId, false, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+        {
+            // Nothing written yet (missing collection) or the store is down: reconcile deactivates it later.
         }
     }
 
@@ -376,6 +399,7 @@ public sealed class IndexDocumentVersionHandler(
             _ => FailureReasonCodes.Unexpected,
         },
         FileNotFoundException or DirectoryNotFoundException => FailureReasonCodes.ExtractionFailed,
+        TimeoutException => FailureReasonCodes.Timeout,
         _ => FailureReasonCodes.Unexpected,
     };
 
