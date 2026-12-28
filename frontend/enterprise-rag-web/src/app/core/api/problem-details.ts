@@ -35,6 +35,8 @@ export const PROBLEM_TYPES = {
   fileRejected: 'https://enterprise-rag.local/problems/file-rejected',
   payloadTooLarge: 'https://enterprise-rag.local/problems/payload-too-large',
   unsupportedMediaType: 'https://enterprise-rag.local/problems/unsupported-media-type',
+  serviceUnavailable: 'https://enterprise-rag.local/problems/service-unavailable',
+  indexMismatch: 'https://enterprise-rag.local/problems/index-mismatch',
 } as const;
 
 /** Client-side type for a request that never got an HTTP response (offline, DNS, CORS, aborted by the network). */
@@ -67,6 +69,8 @@ export function problemTypeForStatus(status: number): string {
       return PROBLEM_TYPES.tooManyRequests;
     case 500:
       return PROBLEM_TYPES.internalError;
+    case 503:
+      return PROBLEM_TYPES.serviceUnavailable;
     default:
       return `${PROBLEM_TYPE_BASE}http-${status}`;
   }
