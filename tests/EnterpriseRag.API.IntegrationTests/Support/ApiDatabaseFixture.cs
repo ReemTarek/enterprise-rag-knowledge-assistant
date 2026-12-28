@@ -98,6 +98,9 @@ public sealed class ApiDatabaseFixture : IAsyncLifetime
 
     public ApiFactory CreateFactory() => new(connectionString: ConnectionString);
 
+    public ApiFactory CreateFactory(IReadOnlyDictionary<string, string?>? settings, Action<IServiceCollection>? configureServices) =>
+        new(connectionString: ConnectionString, settings: settings, configureServices: configureServices);
+
     public static string UniqueEmail(string prefix) => $"{prefix}-{Guid.NewGuid():N}@example.com";
 
     /// <summary>Creates an active user directly through the persistence layer (no admin endpoint exists yet).</summary>

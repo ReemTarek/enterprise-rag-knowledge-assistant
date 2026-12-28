@@ -2,6 +2,7 @@ using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Shared.Options;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -27,6 +28,8 @@ public static class VectorStoreRegistration
             };
             return new QdrantVectorStore(http, qdrant, sp.GetRequiredService<ILogger<QdrantVectorStore>>());
         });
+        services.AddSingleton<VectorStoreHealthCheck>();
+        services.AddHealthChecks().AddCheck<VectorStoreHealthCheck>("qdrant", HealthStatus.Unhealthy, ["dependencies"], TimeSpan.FromSeconds(5));
         return services;
     }
 }

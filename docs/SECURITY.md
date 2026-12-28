@@ -255,7 +255,7 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
 - **Reconcile never needs SQL changes**, burns no attempts and treats a vector-store outage as "retry later". It assumes one Worker
   claims and reconciles (multiple workers need a lease: Phase 6).
 
-## Retrieval and answers (Phase 4 Task 8, application layer; the endpoint is Task 9)
+## Retrieval and answers (Phase 4 Tasks 8 and 9)
 
 - **The vector index is a search aid, not an authority.** `RetrievalService` takes the readable knowledge bases from `IAccessPolicy`
   (SQL membership, live knowledge bases only; a non-member, an admin who is not a member, a removed member and a deleted knowledge
@@ -281,6 +281,35 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   Arabic keeps its citations); digits of any other script stay plain text, numbers longer than 6 digits are stripped, and nothing throws. The chat
   output is capped (`Rag:MaxAnswerTokens`, default 700, sent as Ollama `num_predict`) and the context budget (`Rag:MaxContextTokens`, 3000
   estimated tokens) is sized so system rules + question + context + answer fit `NumCtx` 6144 even when the estimator undercounts Arabic or German.
+- **The endpoint (`POST /api/knowledge-bases/{id}/answer`, Task 9).** Authentication is required (fallback policy); membership is decided
+  by the handler through `IAccessPolicy` on every request, so a non-member, an admin who is not a member and a missing or soft-deleted
+  knowledge base are indistinguishable (identical 404 body), and the membership check runs BEFORE the body is validated (a non-member
+  cannot tell a 404 from a 400). The client sends only the question: knowledge base filters are server-derived. The body is JSON only
+  and at most 32 KiB (`[RequestSizeLimit]`, enforced by Kestrel; the in-memory test host does not enforce it, so the attribute is pinned
+  by a reflection test); the responses carry `Cache-Control: no-store`. A question over `Rag:MaxQuestionChars` or empty is a 400 whose
+  messages never repeat it.
+- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window) partitions by the authenticated user id
+  (`sub`), not by IP (tested: two users behind one address have separate budgets); an unauthenticated request falls to the IP bucket
+  and is rejected with 401 anyway. Every request counts, including invalid and 404 ones, so the limit cannot be used to probe. On top
+  of it one Ollama host is protected by the chat concurrency gate (`Ai:Ollama:MaxConcurrentChats`, bounded wait, then a 503 `busy`).
+- **Dependency failures never leak internals.** `DependencyUnavailableException`, `ServiceBusyException` and `IndexMismatchException`
+  become 503 problems whose body carries a `code` from a fixed allow-list (`embedding_unavailable`, `chat_unavailable`,
+  `vector_store_unavailable`, `timeout`, `database_unavailable`, `index_mismatch`, `busy`; an unknown code becomes
+  `dependency_unavailable`). The exception message, its inner exception, hosts, ports and URLs are not in the body and not in the log
+  (one Warning line with the code and the exception type name). Pinned with exceptions that carry marker text and internal addresses.
+- **No text in logs or audit (API level).** `AnswerSecurityTests` captures every Serilog event of the running host (all levels and
+  categories, with properties and exceptions) and the audit table and asserts that the question, the answer, a chunk's text, a document
+  title and a file name appear nowhere, for a success, an "insufficient" answer, a 404, a 400, a 429 and a 503 (two mutations that log the
+  exception text or the question turn it red).
+- **`GET /health/dependencies` is anonymous** (as the plan specifies; like the other probes) and reveals, per dependency, only name,
+  status and a stable code. Each call reaches out to Ollama and Qdrant, so the report is cached for 5 s (an anonymous caller cannot
+  amplify requests against the Ollama host) and the checks have a 5 s timeout. It is not part of `/health/ready`: readiness (and the
+  container health check) must not depend on Ollama. Trade-off: anyone who can reach the API can see whether Ollama and Qdrant are up and
+  whether a model is missing; behind the Compose `web` proxy this is the same exposure as `/health/ready`. Restrict it at the proxy if that
+  is not acceptable.
+- **Compose.** The API container joins the non-internal `egress` network (with the worker; nothing else) to reach Ollama through
+  `host.docker.internal`, and reaches Qdrant (`vectordb`) over the internal `backend` network. Its Ollama and Qdrant settings contain no
+  secret (`QDRANT_API_KEY`, optional, comes from `.env`). The embedding model and dimensions must equal the worker's.
 
 ## Known trade-offs and deferred items
 

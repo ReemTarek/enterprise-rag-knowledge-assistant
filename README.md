@@ -18,7 +18,8 @@ needed to run anything that exists today.
 | 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done, merged to `main` |
 | Containerization | Docker images and a one-command local deployment, CI smoke test, this documentation | Done on `feature/containerization` |
 | 3 | Documents: upload, storage, versions, lifecycle | In progress on `phase-3-documents` (fonts/CSP work done; not merged) |
-| 4+ | Ingestion and embeddings, retrieval, chat with citations, evaluation, production hardening | Planned |
+| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), evaluation | In progress on `phase-4-rag` (answer endpoint done; evaluation pending; not merged) |
+| 5+ | Chat UI, production hardening | Planned |
 
 Details, commit lists and known issues: [docs/PROJECT_PROGRESS.md](docs/PROJECT_PROGRESS.md) and
 [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md).
@@ -56,7 +57,7 @@ docs/                           architecture, API, database, security, infrastru
 | Docker | Docker Desktop 4.x+ (Windows/macOS) or Docker Engine with the Compose v2 plugin (Linux); the stack was verified with Docker 29.9 | deployment, dev SQL Server, integration tests (Testcontainers) |
 | Node.js | `^22.22.3`, `^24.15.0` or `>=26` (CI uses 24; 26.13 verified locally) | the deployment helper (`node scripts/deploy-local.mjs`, any current Node works for it), the frontend, E2E |
 | .NET SDK | 11.0.100 or newer 11.0.x feature band (`global.json`, `rollForward: latestFeature`); install the latest patch, because the build treats NuGet vulnerability advisories as errors | backend development and tests (not needed to *run* the deployment: images are built in Docker) |
-| Ollama | not needed yet | future AI phases |
+| Ollama | recent; `ollama pull bge-m3` and `ollama pull qwen3:8b` | indexing documents and answering questions (runs on the host, not in Compose); everything else works without it |
 
 Commands below are written so they work in PowerShell, cmd and bash unless a variant is shown. Docker must be
 **running** before any Docker command (Docker Desktop: wait for "Engine running").
@@ -224,6 +225,30 @@ curl -s -X POST http://127.0.0.1:5180/api/auth/password -H "Authorization: Beare
 # then sign in again and use the new token:
 curl -s http://127.0.0.1:5180/api/me -H "Authorization: Bearer <accessToken>"
 ```
+
+### Asking a question (API only: there is no UI for it yet)
+
+Answers come from documents that the Worker has finished indexing, so Ollama must be running on the host with both models pulled
+(`ollama pull bge-m3` and `ollama pull qwen3:8b`) and a document must be `Indexed` (check its `status` in
+`GET /api/knowledge-bases/{id}/documents`). Without Ollama everything else keeps working: documents stay `Uploaded` and a question gets a
+503 problem (`code: embedding_unavailable`). `GET /health/dependencies` shows whether Ollama (with both models) and Qdrant are reachable.
+
+```bash
+# <token> is the accessToken of a user who is a member of the knowledge base (Viewer is enough); <kb> is its id.
+curl -s -X POST http://127.0.0.1:5180/api/knowledge-bases/<kb>/answer \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"question":"How many vacation days do employees have?"}'
+# {"answer":"... [1].","language":"en","insufficientInformation":false,
+#  "citations":[{"marker":1,"documentId":"...","documentTitle":"Leave policy","versionId":"...","versionNumber":1,
+#                "pageStart":null,"pageEnd":null,"heading":null,"chunkId":"...","score":0.7}]}
+# Through the Compose deployment use http://127.0.0.1:8080 instead of :5180.
+curl -s http://127.0.0.1:5180/health/dependencies   # {"status":"Healthy","checks":[{"name":"ollama","status":"Healthy","code":"ok"},...]}
+```
+
+Limits, stated plainly: at most 10 questions per user per minute (429 with `Retry-After`), questions up to 2000 characters, an answer is
+capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. The quality of the
+retrieval and of the answers (including whether the model always cites) has not been measured yet; that is the evaluation task of
+this phase.
 
 Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Development).
 

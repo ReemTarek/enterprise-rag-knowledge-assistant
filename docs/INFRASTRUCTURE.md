@@ -185,7 +185,7 @@ the index rebuild flow (Task 7).
 
 Ollama runs natively on Windows, outside Compose (unchanged). The API on the host uses
 `http://localhost:11434`. A container that needs host Ollama must use
-`http://host.docker.internal:11434`.
+`http://host.docker.internal:11434`. In the deploy profile both the `api` and the `worker` do (`/health/dependencies` of the API shows whether Ollama and its two models are reachable; `Rag:MaxAnswerTokens` (700) caps one answer, `Rag:MaxContextTokens` (3000 estimated tokens) bounds the prompt context so system rules + question + context + answer fit `NumCtx` 6144).
 
 Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
 download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
@@ -370,12 +370,12 @@ with its validation message (`docker compose --profile deploy logs api`), and th
 |---|---|---|---|---|---|
 | `db` | `mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04` | backend | none | `sqlcmd SELECT 1` | unless-stopped |
 | `migrate` | `enterprise-rag-migrate:local` (EF bundle) | backend | none | - (one-shot, must exit 0) | no |
-| `api` | `enterprise-rag-api:local` | backend, frontend | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
+| `api` | `enterprise-rag-api:local` | backend, frontend, egress | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
 | `worker` | `enterprise-rag-worker:local` | backend, egress | none | heartbeat file younger than 2 min | unless-stopped |
 | `web` | `enterprise-rag-web:local` (nginx-unprivileged) | frontend | `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}->8080` | busybox `wget` `/health/ready` through nginx | unless-stopped |
 | `vectordb` | `qdrant/qdrant:v1.20.4-unprivileged` | backend | none | bash `/dev/tcp` `GET /readyz` = 200 | unless-stopped |
 
-Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` and `worker` -> `api` healthy ->
+Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` (also after `vectordb` has STARTED, not healthy: the API must become ready even when Qdrant is slow or down) and `worker` (after `vectordb` healthy) -> `api` healthy ->
 `web`. A failed migration stops the start (`compose up` fails, the helper points to `logs migrate`). Migrations are
 idempotent (second run: "No migrations were applied. The database is already up to date.").
 
@@ -391,7 +391,7 @@ Health checks:
 
 Networks: `backend` is `internal: true` (no route to the outside world; verified: the worker gets "Network is
 unreachable" for an internet address, the web container cannot resolve `db`); `frontend` connects only `web` and
-`api`. The `egress` network (not internal) is attached to the worker only, so it can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`); Qdrant is reached over `backend` (`http://vectordb:6333`).
+`api`. The `egress` network (not internal) is attached to the worker and the api only (nothing else), so they can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`): the worker to embed documents, the api to embed questions and call the chat model. Qdrant is reached over `backend` (`http://vectordb:6333`, `Qdrant__BaseUrl` is fixed in the file; `Qdrant__ApiKey` comes from `.env`). The api and the worker take the SAME `OLLAMA_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` from `.env`; `CHAT_MODEL` (default `qwen3:8b`) is read by the api only. Neither Ollama nor Qdrant is contacted at startup and neither is part of `/health/ready`, which is why the container smoke test passes without Ollama (`GET /health/dependencies` reports them separately).
 
 Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
 `/var/lib/enterprise-rag/documents` in `api` and `worker`, for document storage). The API and Worker images create
@@ -430,8 +430,8 @@ equals root on the host anyway.
   `reset --yes` deletes the volume irrevocably.
 - **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
 - Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
-- Ollama is not part of the stack (AI phases; it runs on the host and will be reached via `host.docker.internal`).
-  The Worker calls Qdrant and (via the egress network) host Ollama for indexing.
+- Ollama is not part of the stack (it runs on the host and is reached via `host.docker.internal`; `ollama pull bge-m3 qwen3:8b` first).
+  The Worker (indexing) and the API (questions) call Qdrant and, via the egress network, host Ollama. Without Ollama: documents stay `Uploaded` (the Worker retries), questions get a 503 `embedding_unavailable`, the rest of the application works.
 
 ### Smoke test
 

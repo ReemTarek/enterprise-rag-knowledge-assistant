@@ -1,3 +1,4 @@
+using EnterpriseRag.Infrastructure;
 using EnterpriseRag.Infrastructure.Ai;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -19,6 +20,7 @@ public sealed class OllamaHealthCheckTests
         var result = await Check(handler);
 
         Assert.Equal(HealthStatus.Healthy, result.Status);
+        Assert.Equal("ok", result.Data[HealthCodes.Key]);
         Assert.Equal("/api/tags", handler.Requests.Single().Path);
         Assert.Equal("GET", handler.Requests.Single().Method);
     }
@@ -32,6 +34,7 @@ public sealed class OllamaHealthCheckTests
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Contains("bge-m3", result.Description);
+        Assert.Equal("ollama_model_missing", result.Data[HealthCodes.Key]);
     }
 
     [Fact]
@@ -43,6 +46,7 @@ public sealed class OllamaHealthCheckTests
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.DoesNotContain("10.1.2.3", result.Description);
+        Assert.Equal("ollama_unreachable", result.Data[HealthCodes.Key]);
     }
 
     [Fact]

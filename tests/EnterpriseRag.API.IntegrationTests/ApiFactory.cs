@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,7 +14,8 @@ namespace EnterpriseRag.API.IntegrationTests;
 public sealed class ApiFactory(
     string environment = "Production",
     string? connectionString = null,
-    IReadOnlyDictionary<string, string?>? settings = null) : WebApplicationFactory<Program>
+    IReadOnlyDictionary<string, string?>? settings = null,
+    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     // Short connect timeout: the startup admin seed probes the database and must give up quickly when it is down.
     public const string FakeConnectionString =
@@ -61,6 +63,10 @@ public sealed class ApiFactory(
                 ["Storage:Local:RootPath"] = StorageRoot,
                 // Uploads are rate limited per user (20/min in production); the suites upload far more than that.
                 ["RateLimit:UploadPermitsPerMinute"] = "10000",
+                // Questions are rate limited per user (10/min in production); suites that ask many lower or raise it explicitly.
+                ["RateLimit:AnswerPermitsPerMinute"] = "10000",
+                // The dependency probe caches for a few seconds in production; tests flip dependencies and expect the next call to see it.
+                ["Health:DependenciesCacheSeconds"] = "0",
             }));
         if (settings is not null)
         {
@@ -69,7 +75,14 @@ public sealed class ApiFactory(
         // Test-only endpoints live in TestEndpointsController (this assembly) so they run through the real routing,
         // authorization and exception pipeline.
         builder.ConfigureServices(services =>
-            services.AddControllers().AddApplicationPart(typeof(ApiFactory).Assembly));
+        {
+            services.AddControllers().AddApplicationPart(typeof(ApiFactory).Assembly);
+        });
+        // Replacements (fakes) must win over the host registrations, which run after ConfigureServices.
+        if (configureServices is not null)
+        {
+            builder.ConfigureTestServices(configureServices);
+        }
     }
 }
 
@@ -90,6 +103,17 @@ public sealed class TestEndpointsController : ControllerBase
 
     [HttpGet("domain")]
     public IActionResult Domain() => throw new DomainException("Name is required");
+
+    /// <summary>A dependency failure whose inner exception carries internals that must never reach the client.</summary>
+    [HttpGet("unavailable/{code}")]
+    public IActionResult Unavailable(string code) =>
+        throw new EnterpriseRag.Application.Common.DependencyUnavailableException(code, new InvalidOperationException(ApiFactory.SecretMessage));
+
+    [HttpGet("busy")]
+    public IActionResult Busy() => throw new EnterpriseRag.Application.Common.ServiceBusyException();
+
+    [HttpGet("index-mismatch")]
+    public IActionResult Mismatch() => throw new EnterpriseRag.Application.Indexing.IndexMismatchException(ApiFactory.SecretMessage);
 }
 
 /// <summary>Stand-in for Task 5's admin endpoints: guarded by the real <c>AdminOnly</c> policy.</summary>

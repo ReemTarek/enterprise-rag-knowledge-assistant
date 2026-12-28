@@ -46,6 +46,8 @@ is 1-64 characters of `[A-Za-z0-9-_.]`). Clients branch on `type`, never on `tit
 | `payload-too-large` | 413 | upload over the size limit (`code`: `too_large`) |
 | `unsupported-media-type` | 415 | upload is not `multipart/form-data`, or its extension/content is not an allowed type (`code`: `unsupported_type`, `content_mismatch`) |
 | `too-many-requests` | 429 | rate limit |
+| `service-unavailable` | 503 | Ollama, Qdrant or SQL unavailable or too slow (`code`: `embedding_unavailable`, `chat_unavailable`, `vector_store_unavailable`, `timeout`, `database_unavailable`) or the chat queue is full (`code`: `busy`, with `Retry-After: 5`); only the stable `code`, never a host, URL or exception text; also returned by any other endpoint when SQL is down |
+| `index-mismatch` | 503 | the vector index was built with another embedding model or dimensions than the configured one, or does not exist yet (`code`: `index_mismatch`) |
 | `internal-error` | 500 | unexpected |
 
 | Status | Meaning |
@@ -61,6 +63,7 @@ is 1-64 characters of `[A-Za-z0-9-_.]`). Clients branch on `type`, never on `tit
 | 412 | `If-Match` does not match the knowledge base's current rowversion (also when the body changes nothing), or it changed concurrently |
 | 428 | `If-Match` required but absent |
 | 429 | Rate limit exceeded (`Retry-After` seconds) |
+| 503 | A dependency is down or too slow, the chat queue is full (`Retry-After`), or the index does not match the configured embedding model (`service-unavailable` / `index-mismatch`, `code`) |
 | 499 | Client closed the request |
 | 500 | Unexpected; generic detail outside Development |
 
@@ -171,12 +174,65 @@ inject headers or change the disposition), `X-Content-Type-Options: nosniff`, `C
 `Content-Security-Policy: default-src 'none'; sandbox`, and the detected `Content-Type` and exact `Content-Length`. The file is
 always streamed through the API (no presigned URLs), so authorization applies to every download.
 
+## Answers (`POST /api/knowledge-bases/{knowledgeBaseId}/answer`)
+
+Asks one question of one knowledge base and returns an answer built only from that knowledge base's indexed documents, with
+citations. **Viewer** and above (Editor, Owner) may ask; a non-member, an admin who is not a member, a removed member and a
+missing or soft-deleted knowledge base all get the same 404 body. The membership check comes from SQL on every request and
+runs before the body is validated (so a non-member sending an empty question gets 404, not 400). The client never sends
+filters: the knowledge base comes from the route and the chunks are filtered server-side and re-validated against SQL
+(document alive, version still the document's indexed version) before they reach the prompt.
+
+Request (`Content-Type: application/json` only, body at most 32 KiB; other media types get 415): `{ "question": "text" }`.
+The question is trimmed and must be 1 to 2000 characters (`Rag:MaxQuestionChars`); a violation is a 400 `validation` problem whose
+messages never repeat the question.
+
+200 response (`Cache-Control: no-store`):
+
+```json
+{
+  "answer": "Employees have 25 vacation days per year [1].",
+  "language": "en",
+  "insufficientInformation": false,
+  "citations": [
+    { "marker": 1, "documentId": "...", "documentTitle": "Leave policy", "versionId": "...", "versionNumber": 2,
+      "pageStart": 3, "pageEnd": 3, "heading": "Vacation", "chunkId": "...", "score": 0.71 }
+  ]
+}
+```
+
+- `language` is the language of the question (`ar`, `de` or `en`; heuristic, French and mixed input fall back to `en`); the answer
+  is requested in that language.
+- `[n]` in `answer` is `citations[].marker` (markers may be sparse when the model cites a subset). Markers the model invents are
+  removed; `[١]` (Arabic-Indic), `[۱]` (Persian) and fullwidth digits are mapped to `[1]`. `documentTitle` and `versionNumber` come
+  from SQL at answer time (a rename shows immediately); `pageStart`/`pageEnd` are null for formats without pages.
+- **Insufficient information is a 200**, not an error: `insufficientInformation: true`, `citations: []`, `answer` is a fixed text in
+  the question's language. It is returned when the knowledge base has nothing indexed, no chunk passes the similarity threshold
+  (the chat model is then not called at all), or the model's reply cites nothing valid (the reply text is discarded: an uncited
+  statement is not a grounded answer).
+- The chat reply is capped (`Rag:MaxAnswerTokens`, default 700).
+
+| Status | `type` | When |
+|---|---|---|
+| 400 | `validation` | empty, whitespace-only or over-long question, malformed JSON, a non-string `question` |
+| 401 | `unauthorized` | no or invalid token |
+| 404 | `not-found` | not a member (including admins), unknown or soft-deleted knowledge base |
+| 413 | `payload-too-large` | body over 32 KiB |
+| 415 | `unsupported-media-type` | not `application/json` |
+| 429 | `too-many-requests` | more than `RateLimit:AnswerPermitsPerMinute` (default 10) requests in a minute **per user**; `Retry-After` in seconds. Every request counts, including rejected ones |
+| 503 | `service-unavailable` | `code` `embedding_unavailable`, `chat_unavailable`, `vector_store_unavailable`, `timeout`, `database_unavailable`, or `busy` (the chat queue, at most `Ai:Ollama:MaxConcurrentChats` calls at once, stayed full for `QueueWaitSeconds`; `Retry-After: 5`) |
+| 503 | `index-mismatch` | the index was built with another embedding model or dimensions (a model change needs the Worker's rebuild; answers are refused meanwhile) |
+
+Neither the question, the answer, chunk text, document titles nor file names are ever written to logs, audit entries or problem
+bodies (`rag.question.asked` and `rag.answer.produced` audit entries hold ids, lengths, counts and the language code).
+
 ## Operational
 
 | Route | Auth | Response |
 |---|---|---|
 | `GET /health/live` | anonymous | 200 process is up |
 | `GET /health/ready` | anonymous | 200 database reachable, 503 otherwise (names and status only) |
+| `GET /health/dependencies` | anonymous | Ollama (`ollama`) and Qdrant (`qdrant`) reachability: `{ status, totalDurationMs, checks: [{ name, status, code }] }`, 200 when both are healthy, 503 otherwise. `code` is one of `ok`, `ollama_unreachable`, `ollama_model_missing`, `vector_store_unavailable`; no host, URL, model name or exception text. Cached for 5 s (`Health:DependenciesCacheSeconds`), `Cache-Control: no-store`. **Never part of `/health/ready`** (the API is ready without Ollama or Qdrant) |
 | `GET /` | anonymous | plain text banner |
 
 Swagger UI is enabled in Development only. The OpenAPI document lists every route with its status codes and

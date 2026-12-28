@@ -92,6 +92,16 @@ x-api-env: &api-env
   # come from the AWS default chain, never from this file). AI phases add Ai__Ollama__BaseUrl (http://host.docker.internal:11434). See .env.example.
   Storage__Provider: Local
   Storage__Local__RootPath: /var/lib/enterprise-rag/documents
+  # Grounded answers: the API embeds the question (Ollama on the host, through host.docker.internal on the non-internal `egress`
+  # network) and searches Qdrant (vectordb, internal `backend` network). Neither is contacted at startup and neither is part of
+  # /health/ready: with Ollama or Qdrant down the API stays ready and the answer endpoint returns a 503 problem. The embedding
+  # model and dimensions MUST equal the worker's (the index was built with them; a difference makes answers fail as index_mismatch).
+  Ai__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  Ai__Ollama__EmbeddingModel: ${EMBEDDING_MODEL:-bge-m3}
+  Ai__Ollama__EmbeddingDimensions: ${EMBEDDING_DIMENSIONS:-1024}
+  Ai__Ollama__ChatModel: ${CHAT_MODEL:-qwen3:8b}
+  Qdrant__BaseUrl: http://vectordb:6333
+  Qdrant__ApiKey: ${QDRANT_API_KEY:-}
 
 services:
   # ---------------------------------------------------------------- dev profile
@@ -190,7 +200,12 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    networks: [backend, frontend]
+      # Start order only (service_started, not service_healthy): the API must become ready even if Qdrant is slow or down.
+      vectordb:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [backend, frontend, egress]
 
   worker:
     <<: *hardening
@@ -286,7 +301,7 @@ networks:
     internal: true
   # web and api only; web publishes the single host port.
   frontend: {}
-  # Only the worker: the outbound route to Ollama on the host (host.docker.internal). Nothing is published on it, nothing else joins it.
+  # The worker and the api: the outbound route to Ollama on the host (host.docker.internal). Nothing is published on it, nothing else joins it.
   egress: {}
 
 volumes:

@@ -16,6 +16,7 @@ public static class AuthenticationSetup
     public const string LoginRateLimitPolicy = "login";
     public const string RefreshRateLimitPolicy = "refresh";
     public const string UploadRateLimitPolicy = "upload";
+    public const string AnswerRateLimitPolicy = "answer";
 
     public const string SubjectClaim = "sub";
     public const string RoleClaim = "role";
@@ -122,6 +123,7 @@ public static class AuthenticationSetup
             options.AddPolicy(LoginRateLimitPolicy, context => PerIp(context, Limits(context).LoginPermitsPerMinute));
             options.AddPolicy(RefreshRateLimitPolicy, context => PerIp(context, Limits(context).RefreshPermitsPerMinute));
             options.AddPolicy(UploadRateLimitPolicy, context => PerUser(context, Limits(context).UploadPermitsPerMinute));
+            options.AddPolicy(AnswerRateLimitPolicy, context => PerUser(context, Limits(context).AnswerPermitsPerMinute));
             options.OnRejected = async (context, _) =>
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))

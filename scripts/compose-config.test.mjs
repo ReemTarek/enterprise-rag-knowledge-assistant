@@ -113,3 +113,50 @@ test('a configured QDRANT_API_KEY reaches both qdrant containers', { skip }, () 
     assert.equal(keyed.config.services[name].environment.QDRANT_API_KEY, 'unit-test-key');
   }
 });
+
+// ---- the API service of the deploy profile (grounded answers) --------------------------------------------------
+
+test('the deploy api reaches Qdrant over the backend network and Ollama through host.docker.internal on the egress network', { skip }, () => {
+  const api = config.services.api;
+  assert.equal(api.environment.Qdrant__BaseUrl, 'http://vectordb:6333');
+  assert.equal(api.environment.Ai__Ollama__BaseUrl, 'http://host.docker.internal:11434');
+  assert.equal(api.environment.Ai__Ollama__EmbeddingModel, 'bge-m3');
+  assert.equal(api.environment.Ai__Ollama__EmbeddingDimensions, '1024');
+  // The same embedding settings as the worker: the API refuses to answer (index mismatch) when they differ from the index.
+  for (const key of ['Ai__Ollama__BaseUrl', 'Ai__Ollama__EmbeddingModel', 'Ai__Ollama__EmbeddingDimensions', 'Qdrant__BaseUrl']) {
+    assert.equal(api.environment[key], config.services.worker.environment[key], `${key} must match the worker`);
+  }
+  assert.ok('backend' in api.networks, 'api must stay on backend (db, vectordb)');
+  assert.ok('egress' in api.networks, 'api needs the egress network to reach Ollama on the host');
+  assert.ok('frontend' in api.networks, 'web reaches the api over frontend');
+  assert.ok(api.extra_hosts?.some((h) => h.startsWith('host.docker.internal')), 'host.docker.internal must resolve on Linux hosts too');
+});
+
+test('the deploy api starts after Qdrant but its readiness never depends on Ollama or Qdrant', { skip }, () => {
+  const api = config.services.api;
+  assert.ok(api.depends_on.vectordb, 'api must depend on vectordb');
+  assert.equal(api.depends_on.vectordb.condition, 'service_started');
+  assert.ok(!('ollama' in api.depends_on), 'Ollama is on the host, not a Compose service');
+  const probe = JSON.stringify(api.healthcheck.test);
+  assert.match(probe, /\/health\/ready/);
+  assert.doesNotMatch(probe, /dependencies/, 'the container health check must be the readiness probe, never /health/dependencies');
+});
+
+test('a configured QDRANT_API_KEY reaches the deploy api like the worker', { skip }, () => {
+  const keyed = resolveCompose({ QDRANT_API_KEY: 'unit-test-key' });
+  assert.ok(keyed.config, keyed.error);
+  assert.equal(keyed.config.services.api.environment.Qdrant__ApiKey, 'unit-test-key');
+  assert.equal(config.services.api.environment.Qdrant__ApiKey ?? '', '');
+});
+
+test('the egress network is not internal and only the worker and the api join it; the backend network stays internal', { skip }, () => {
+  assert.notEqual(config.networks.egress.internal, true);
+  assert.equal(config.networks.backend.internal, true);
+  const members = Object.entries(config.services).filter(([, svc]) => svc.networks && 'egress' in svc.networks).map(([name]) => name).sort();
+  assert.deepEqual(members, ['api', 'worker']);
+});
+
+test('the deploy api never gets a secret from the file or publishes a port', { skip }, () => {
+  assert.equal(config.services.api.ports, undefined);
+  assert.equal(config.services.api.environment.Ai__Ollama__ApiKey, undefined);
+});

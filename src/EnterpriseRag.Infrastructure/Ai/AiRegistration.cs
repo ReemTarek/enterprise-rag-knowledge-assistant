@@ -37,7 +37,7 @@ public static class AiRegistration
         services.AddSingleton<IEmbeddingService, OllamaEmbeddingService>();
         services.AddSingleton<IChatCompletionService, OllamaChatCompletionService>();
         services.AddSingleton<OllamaHealthCheck>();
-        services.AddHealthChecks().AddCheck<OllamaHealthCheck>("ollama", HealthStatus.Unhealthy, ["dependencies"]);
+        services.AddHealthChecks().AddCheck<OllamaHealthCheck>("ollama", HealthStatus.Unhealthy, ["dependencies"], TimeSpan.FromSeconds(5));
         return services;
     }
 

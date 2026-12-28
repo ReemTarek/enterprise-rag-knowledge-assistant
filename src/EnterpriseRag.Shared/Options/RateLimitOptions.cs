@@ -22,4 +22,8 @@ public sealed class RateLimitOptions
     /// <summary>Document uploads and replacements, per signed-in user (per client IP when anonymous).</summary>
     [Range(1, 100_000)]
     public int UploadPermitsPerMinute { get; set; } = 20;
+
+    /// <summary>Questions to the answer endpoint, per signed-in user (every question costs an embedding and a chat call on one shared Ollama host).</summary>
+    [Range(1, 100_000)]
+    public int AnswerPermitsPerMinute { get; set; } = 10;
 }

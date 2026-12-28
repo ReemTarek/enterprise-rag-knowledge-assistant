@@ -27,6 +27,8 @@ public static class ProblemTypes
     public const string FileRejected = Base + "file-rejected";
     public const string PayloadTooLarge = Base + "payload-too-large";
     public const string UnsupportedMediaType = Base + "unsupported-media-type";
+    public const string ServiceUnavailable = Base + "service-unavailable";
+    public const string IndexMismatch = Base + "index-mismatch";
 
     /// <summary>The default type for a status code; codes without a dedicated kind get <c>.../http-{status}</c>.</summary>
     public static string ForStatus(int status) => status switch
@@ -43,6 +45,7 @@ public static class ProblemTypes
         StatusCodes.Status422UnprocessableEntity => FileRejected,
         StatusCodes.Status429TooManyRequests => TooManyRequests,
         StatusCodes.Status500InternalServerError => InternalError,
+        StatusCodes.Status503ServiceUnavailable => ServiceUnavailable,
         _ => Base + "http-" + status.ToString(System.Globalization.CultureInfo.InvariantCulture),
     };
 

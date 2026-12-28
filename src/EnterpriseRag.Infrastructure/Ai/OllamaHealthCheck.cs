@@ -22,16 +22,19 @@ public sealed class OllamaHealthCheck(OllamaHttpClient client, OllamaOptions opt
         }
         catch (Exception)
         {
-            return HealthCheckResult.Unhealthy("Ollama is not reachable.");
+            return Result(HealthStatus.Unhealthy, "Ollama is not reachable.", HealthCodes.OllamaUnreachable);
         }
 
         var missing = new[] { options.EmbeddingModel, options.ChatModel }
             .Where(model => !pulled.Contains(Normalize(model), StringComparer.OrdinalIgnoreCase))
             .ToList();
         return missing.Count == 0
-            ? HealthCheckResult.Healthy("Ollama is reachable and both models are pulled.")
-            : HealthCheckResult.Unhealthy("Ollama model not pulled: " + string.Join(", ", missing));
+            ? Result(HealthStatus.Healthy, "Ollama is reachable and both models are pulled.", HealthCodes.Ok)
+            : Result(HealthStatus.Unhealthy, "Ollama model not pulled: " + string.Join(", ", missing), HealthCodes.OllamaModelMissing);
     }
+
+    private static HealthCheckResult Result(HealthStatus status, string description, string code) =>
+        new(status, description, data: new Dictionary<string, object> { [HealthCodes.Key] = code });
 
     private static string Normalize(string model) => model.Contains(':') ? model : model + ":latest";
 }

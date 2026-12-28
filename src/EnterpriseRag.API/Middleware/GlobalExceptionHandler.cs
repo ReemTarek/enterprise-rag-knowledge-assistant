@@ -1,5 +1,6 @@
 using EnterpriseRag.API.Http;
 using EnterpriseRag.Application.Common;
+using EnterpriseRag.Application.Indexing;
 using EnterpriseRag.Application.Security;
 using EnterpriseRag.Domain.Common;
 using FluentValidation;
@@ -38,7 +39,12 @@ public sealed partial class GlobalExceptionHandler(
 
         var problem = Map(exception);
         var status = problem.Status!.Value;
-        if (status >= StatusCodes.Status500InternalServerError)
+        if (exception is DependencyUnavailableException or ServiceBusyException or IndexMismatchException)
+        {
+            // An outage is expected operations noise, not a defect: Warning, the stable code only (never the exception, its message or inner).
+            LogDependencyUnavailable(logger, problem.Extensions["code"]?.ToString(), exception.GetType().Name, correlationId);
+        }
+        else if (status >= StatusCodes.Status500InternalServerError)
         {
             LogUnhandled(logger, exception, correlationId);
         }
@@ -52,11 +58,17 @@ public sealed partial class GlobalExceptionHandler(
         }
 
         problem.Extensions["correlationId"] = correlationId;
+        var retryAfter = problem.Extensions.Remove(RetryAfterExtension, out var seconds) ? seconds : null;
         httpContext.Response.StatusCode = status;
         // The exception middleware clears response headers before invoking handlers.
         if (correlationId is not null)
         {
             httpContext.Response.Headers[CorrelationIdMiddleware.HeaderName] = correlationId;
+        }
+
+        if (retryAfter is int wait)
+        {
+            httpContext.Response.Headers.RetryAfter = wait.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         return await problemDetails.TryWriteAsync(new ProblemDetailsContext
@@ -90,6 +102,9 @@ public sealed partial class GlobalExceptionHandler(
         DuplicateDocumentException duplicate => Duplicate(duplicate),
         ConflictException => Problem(StatusCodes.Status409Conflict, "Conflict", exception.Message),
         BadHttpRequestException bad => Problem(bad.StatusCode, ReasonPhrases.GetReasonPhrase(bad.StatusCode), "The request could not be processed."),
+        DependencyUnavailableException unavailable => Unavailable(unavailable.Code, ProblemTypes.ServiceUnavailable),
+        ServiceBusyException => Busy(),
+        IndexMismatchException => Unavailable(FailureReasonCodes.IndexMismatch, ProblemTypes.IndexMismatch),
         _ => Problem(
             StatusCodes.Status500InternalServerError,
             "An unexpected error occurred",
@@ -119,11 +134,48 @@ public sealed partial class GlobalExceptionHandler(
         return problem;
     }
 
+    /// <summary>
+    /// A dependency (Ollama, Qdrant, SQL) is down or too slow. The body carries a stable code from a fixed set and nothing else:
+    /// not the exception message, not its inner exception, not a host or URL. An unknown code (a future adapter) becomes the generic one.
+    /// </summary>
+    private static ProblemDetails Unavailable(string code, string type)
+    {
+        var problem = Problem(StatusCodes.Status503ServiceUnavailable, "Service unavailable",
+            "A required service is temporarily unavailable. Try again later.", type);
+        problem.Extensions["code"] = PublicCodes.Contains(code) ? code : "dependency_unavailable";
+        return problem;
+    }
+
+    private static ProblemDetails Busy()
+    {
+        var problem = Problem(StatusCodes.Status503ServiceUnavailable, "Service unavailable",
+            "The service is busy. Try again shortly.", ProblemTypes.ServiceUnavailable);
+        problem.Extensions["code"] = "busy";
+        problem.Extensions[RetryAfterExtension] = RetryAfterBusySeconds;
+        return problem;
+    }
+
+    private const string RetryAfterExtension = "__retryAfterSeconds";
+    private const int RetryAfterBusySeconds = 5;
+
+    private static readonly HashSet<string> PublicCodes = new(StringComparer.Ordinal)
+    {
+        FailureReasonCodes.EmbeddingUnavailable,
+        FailureReasonCodes.ChatUnavailable,
+        FailureReasonCodes.VectorStoreUnavailable,
+        FailureReasonCodes.Timeout,
+        FailureReasonCodes.DatabaseUnavailable,
+        FailureReasonCodes.IndexMismatch,
+    };
+
     private static ProblemDetails Problem(int status, string title, string detail, string? type = null) =>
         new() { Type = type ?? ProblemTypes.ForStatus(status), Status = status, Title = title, Detail = detail };
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Request aborted by the client. CorrelationId={CorrelationId}")]
     private static partial void LogRequestAborted(ILogger logger, string? correlationId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Dependency unavailable ({Code}, {ExceptionType}). CorrelationId={CorrelationId}")]
+    private static partial void LogDependencyUnavailable(ILogger logger, string? code, string exceptionType, string? correlationId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception. CorrelationId={CorrelationId}")]
     private static partial void LogUnhandled(ILogger logger, Exception exception, string? correlationId);
