@@ -465,6 +465,7 @@ public sealed class DocumentPersistenceTests(SqlServerFixture fixture)
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 scope.ServiceProvider.GetRequiredService<IAsyncQueryExecutor>(),
                 storage,
+                new EnterpriseRag.Application.Tests.Fakes.InMemoryVectorStore(),
                 new StorageOptions { Local = { RootPath = "unused" } },
                 clock,
                 scope.ServiceProvider.GetRequiredService<IAuditLogger>());

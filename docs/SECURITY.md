@@ -217,6 +217,31 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   letter and mixed-direction lines remain heuristic: in a PDF whose producer does NOT mirror brackets the way assumed here,
   brackets can still end up on the wrong side of a phrase. See `.superpowers/sdd/2026-12-20-phase4-rag/task-5-report.md`.
 
+## Index lifecycle: delete, purge, replace and rebuild (Phase 4 Task 7)
+
+- **Delete is soft, vectors follow quickly.** A deleted document disappears from every API response at once (soft delete filter).
+  Its vectors cannot reach an answer even before they are removed, because retrieval re-validates each hit against SQL (document
+  live, same knowledge base, `IndexedVersionId == hit.VersionId`). The reconcile pass removes the vectors and chunk rows of a
+  soft-deleted document within minutes (`ReconcileVectorsHandler`, inside the recent-activity window); the purge removes them
+  for good after `Storage:PurgeGraceMinutes` together with the stored objects and the rows.
+- **Purge order and outage behaviour.** For every document older than the grace window (and every document of a knowledge base
+  soft-deleted longer than that): vectors in EVERY non-Retired collection (Active and Building) -> `DocumentChunk` rows (the
+  `Heading` column is document content) -> stored objects -> document and version rows. If the vector store is unavailable the
+  document keeps its rows and objects and is retried at the next run: nothing is orphaned and no vector outlives its document. Counts
+  only in logs; audit carries the document id.
+- **Replace.** The old version stays the answer source until the new version is Indexed. Vectors are activated just before the SQL
+  pointer moves, only when the pointer will move (a superseded older version never activates), and every failure path switches the
+  run's points off again; the old version's vectors are deleted after the switch. At no point do two versions of one document answer
+  from SQL's point of view; a crash can leave a short dual-active window in the vector store, which retrieval ignores (SQL
+  re-validation, over-fetch) and the reconcile pass repairs.
+- **Model change and lost collection (rebuild).** `RebuildIndexHandler` builds a new collection for the live embedding model, never
+  adding vectors of another model to an existing collection, validates it per version, then switches configurations in one SQL
+  save and retires the old collection. While it runs, and until it succeeds, queries and new ingests are refused as an index
+  mismatch (trade-off: no answers during a model change; the Worker claims nothing). A source file that has vanished makes the
+  rebuild fail without activating (an operator must restore the file or delete the document); that is logged with a code only.
+- **Reconcile never needs SQL changes**, burns no attempts and treats a vector-store outage as "retry later". It assumes one Worker
+  claims and reconciles (multiple workers need a lease: Phase 6).
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments

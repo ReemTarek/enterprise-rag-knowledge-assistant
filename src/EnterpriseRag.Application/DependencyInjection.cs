@@ -56,6 +56,7 @@ public static class DependencyInjection
         services.AddScoped<IndexConfigurationService>();
         services.AddScoped<IndexDocumentVersionHandler>();
         services.AddScoped<ReconcileVectorsHandler>();
+        services.AddScoped<RebuildIndexHandler>();
         return services;
     }
 }

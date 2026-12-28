@@ -363,3 +363,4 @@ Carried into Phase 4 (from the Phase 3 ledger):
 0. Containerization: merged to `main` (done; README is the entry point).
 1. Phase 2b: merged to `main` (done).
 2. Phase 3: Tasks 1-7 done, pending the merge decision (leave-KB and admin assign-owner still to plan). Next: Phase 4.
+- Phase 4 Task 7 (index lifecycle): purge removes vectors (all non-Retired collections) and chunk rows before objects and rows, also for knowledge bases soft-deleted past the grace window; `ReconcileVectorsHandler` repairs orphan/duplicate-active vectors after sweeps and outages; `RebuildIndexHandler` rebuilds the index for a model/dimension change or a lost collection (queries and ingests refused meanwhile). Task 6 follow-ups: retryable database failures (`database_unavailable`), `duplicate_content` terminal code so duplicate retries cannot starve the queue, ClaimTimeout validation, heartbeat wording.

@@ -191,7 +191,7 @@ public sealed class IngestionServiceTests(SqlServerFixture fixture) : IDisposabl
     }
 
     [Fact]
-    public async Task IngestionService_OnIndexMismatch_ClaimsNothing_AndKeepsDocumentsUploaded()
+    public async Task IngestionService_OnIndexMismatch_WhenTheRebuildCannotFinish_ClaimsNothing_AndKeepsDocumentsUploaded()
     {
         var connection = await NewDatabaseAsync();
         var seeded = await AddTxtAsync(connection, "waiting for the right model");
@@ -201,7 +201,7 @@ public sealed class IngestionServiceTests(SqlServerFixture fixture) : IDisposabl
         }
 
         var another = await AddTxtAsync(connection, "added after the model changed", seeded.Kb);
-        _embeddings.Purposes.Clear();
+        _embeddings.FailWith = new DependencyUnavailableException(FailureReasonCodes.EmbeddingUnavailable); // the new model cannot embed (yet)
         var calls = _embeddings.CallCount;
         await using var sp = Provider(connection, model: "another-embedding-model");
         var service = sp.GetRequiredService<IngestionService>();
@@ -215,13 +215,76 @@ public sealed class IngestionServiceTests(SqlServerFixture fixture) : IDisposabl
         Assert.All(iterations, i => Assert.Equal(IngestionIteration.Paused, i));
         Assert.Equal(DocumentVersionStatus.Uploaded, (await VersionAsync(sp, another.Version)).Status);
         Assert.Equal(0, (await VersionAsync(sp, another.Version)).ProcessingAttempts);
-        Assert.Equal(calls, _embeddings.CallCount);
-        var warnings = _logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("embedding_model_changed")).ToList();
+        Assert.True(_embeddings.CallCount > calls); // the rebuild tried
+        var warnings = _logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("embedding_unavailable")).ToList();
         Assert.Single(warnings); // once per minute, codes only
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            var configs = await scope.ServiceProvider.GetRequiredService<AppDbContext>().IndexConfigurations.AsNoTracking().ToListAsync();
+            Assert.Equal("fake-embedding", Assert.Single(configs, c => c.Status == Domain.Indexing.IndexConfigurationStatus.Active).EmbeddingModel); // never switched
+            Assert.Single(configs, c => c.Status == Domain.Indexing.IndexConfigurationStatus.Building);
+        }
 
         _clock.UtcNow = _clock.UtcNow.AddMinutes(2);
         await service.RunOnceAsync(CancellationToken.None);
-        Assert.Equal(2, _logs.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("embedding_model_changed")));
+        Assert.Equal(2, _logs.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("embedding_unavailable")));
+    }
+
+    [Fact]
+    public async Task IngestionService_ModelChange_RebuildsTheIndexFromStoredFiles_ThenResumesIngesting()
+    {
+        var connection = await NewDatabaseAsync();
+        var seeded = await AddTxtAsync(connection, "Annual leave is thirty days for every employee.");
+        await using (var first = Provider(connection))
+        {
+            await first.GetRequiredService<IngestionService>().RunOnceAsync(CancellationToken.None);
+        }
+
+        var another = await AddTxtAsync(connection, "added after the model changed", seeded.Kb);
+        await using var sp = Provider(connection, model: "another-embedding-model");
+        var service = sp.GetRequiredService<IngestionService>();
+
+        var result = await service.RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal(IngestionIteration.Handled, result); // rebuilt, then claimed the waiting document in the same pass
+        Assert.Equal(DocumentVersionStatus.Indexed, (await VersionAsync(sp, another.Version)).Status);
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var configs = await db.IndexConfigurations.AsNoTracking().ToListAsync();
+        var active = Assert.Single(configs, c => c.Status == Domain.Indexing.IndexConfigurationStatus.Active);
+        Assert.Equal("another-embedding-model", active.EmbeddingModel);
+        Assert.Equal(Domain.Indexing.IndexConfigurationStatus.Retired, Assert.Single(configs, c => c.EmbeddingModel == "fake-embedding").Status);
+        var points = _vectors.Snapshot(active.CollectionName);
+        Assert.Contains(points, p => p.Payload.VersionId == seeded.Version && p.Payload.Text.Contains("thirty days"));
+        Assert.Contains(points, p => p.Payload.VersionId == another.Version);
+        Assert.All(points, p => Assert.True(p.Payload.IsActive));
+        Assert.Equal((await db.Documents.AsNoTracking().SingleAsync(d => d.Id == seeded.Doc)).IndexedVersionId, seeded.Version);
+        Assert.Empty(await db.DocumentChunks.AsNoTracking().Where(c => c.IndexConfigurationId != active.Id).ToListAsync());
+    }
+
+    [Fact]
+    public async Task IngestionService_LostActiveCollection_IsRebuiltFromStoredFiles()
+    {
+        var connection = await NewDatabaseAsync();
+        var seeded = await AddTxtAsync(connection, "Contents that must survive a vector store volume reset.");
+        await using var sp = Provider(connection);
+        var service = sp.GetRequiredService<IngestionService>();
+        await service.RunOnceAsync(CancellationToken.None);
+        string lost;
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            lost = (await scope.ServiceProvider.GetRequiredService<AppDbContext>().IndexConfigurations.AsNoTracking().SingleAsync()).CollectionName;
+        }
+
+        await _vectors.DeleteCollectionAsync(lost, CancellationToken.None); // the Qdrant volume was reset
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(2);
+
+        await service.RunOnceAsync(CancellationToken.None);
+
+        await using var scope2 = sp.CreateAsyncScope();
+        var active = await scope2.ServiceProvider.GetRequiredService<AppDbContext>().IndexConfigurations.AsNoTracking().SingleAsync(c => c.Status == Domain.Indexing.IndexConfigurationStatus.Active);
+        Assert.NotEqual(lost, active.CollectionName);
+        Assert.Contains(_vectors.Snapshot(active.CollectionName), p => p.Payload.VersionId == seeded.Version && p.Payload.IsActive);
     }
 
     [Fact]

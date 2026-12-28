@@ -20,6 +20,7 @@ public static class WorkerRegistration
         services.AddSingleton<ICurrentUserService, SystemCurrentUser>();
         services.AddPersistence(configuration);
         services.AddDocumentStorage(configuration);
+        services.AddQdrantVectorStore(configuration); // the purge removes vectors too (never contacted at startup)
         services.AddScoped<PurgeDeletedDocumentsHandler>();
         services.AddSingleton<EnterpriseRag.Infrastructure.Storage.SpoolFileSweeper>();
         services.AddSingleton<DocumentPurgeService>();
@@ -29,7 +30,7 @@ public static class WorkerRegistration
 
     /// <summary>
     /// The indexing pipeline: text extraction, the Ollama embedding adapter, the Qdrant vector store, the SQL queue, the
-    /// Application handlers and the loop. Call after <see cref="AddDocumentPurge"/> (persistence and document storage are
+    /// Application handlers and the loop. Call after <see cref="AddDocumentPurge"/> (persistence, document storage and the vector store are
     /// registered there, once). The loop needs Ollama and Qdrant only when it claims work: neither is contacted at startup,
     /// and the Worker stays healthy while they are down.
     /// </summary>
@@ -37,7 +38,6 @@ public static class WorkerRegistration
     {
         services.AddDocumentExtraction(configuration);
         services.AddOllamaAi(configuration);
-        services.AddQdrantVectorStore(configuration);
         services.AddValidatedOptions<RagOptions>(configuration, "Rag");
         // Cross-option rule: the stale-sweep timeout must exceed extraction plus one embedding batch (runs at startup).
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IngestionOptions>, IngestionTimingValidator>();

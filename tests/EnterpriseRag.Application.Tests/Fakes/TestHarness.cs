@@ -123,7 +123,14 @@ public sealed class TestHarness
 
     public DeleteDocumentHandler DeleteDocument() => new(Db, Query, Policy, Clock, Audit);
 
-    public PurgeDeletedDocumentsHandler PurgeDeletedDocuments() => new(Db, Query, Storage, StorageOptions, Clock, Audit);
+    public InMemoryVectorStore VectorStore { get; } = new();
+
+    private FaultInjectingVectorStore? _vectors;
+
+    /// <summary>The vector store as handlers see it: the in-memory store behind a call log and fault hooks.</summary>
+    public FaultInjectingVectorStore Vectors => _vectors ??= new FaultInjectingVectorStore(VectorStore);
+
+    public PurgeDeletedDocumentsHandler PurgeDeletedDocuments() => new(Db, Query, Storage, Vectors, StorageOptions, Clock, Audit);
 
     /// <summary>Seeds a committed document with one version per status (Uploaded versions get a hash and an object).</summary>
     public Document AddDocument(Guid kbId, string title, params DocumentVersionStatus[] statuses)

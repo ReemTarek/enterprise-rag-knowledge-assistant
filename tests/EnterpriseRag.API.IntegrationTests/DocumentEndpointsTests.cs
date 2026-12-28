@@ -2,7 +2,9 @@ using System.Net;
 using System.Text.Json;
 using EnterpriseRag.API.Http;
 using EnterpriseRag.API.IntegrationTests.Support;
+using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Documents;
+using EnterpriseRag.Shared.Options;
 using EnterpriseRag.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -239,7 +241,12 @@ public sealed class DocumentEndpointsTests(ApiDatabaseFixture db) : IAsyncLifeti
             return 0;
         });
         await using var scope = _factory.Services.CreateAsyncScope();
-        var purge = await scope.ServiceProvider.GetRequiredService<PurgeDeletedDocumentsHandler>().HandleAsync(CancellationToken.None);
+        var sp = scope.ServiceProvider;
+        // The API host has no vector store yet (Task 9); no index configuration exists here, so none is ever called.
+        var purge = await new PurgeDeletedDocumentsHandler(
+                sp.GetRequiredService<IAppDbContext>(), sp.GetRequiredService<IAsyncQueryExecutor>(), sp.GetRequiredService<IFileStorageService>(),
+                new NoVectorStore(), sp.GetRequiredService<StorageOptions>(), sp.GetRequiredService<IDateTimeProvider>(), sp.GetRequiredService<IAuditLogger>())
+            .HandleAsync(CancellationToken.None);
 
         Assert.Equal(1, purge.DocumentsPurged);
         Assert.Equal(0, FileCount(_factory));
@@ -323,5 +330,18 @@ public sealed class DocumentEndpointsTests(ApiDatabaseFixture db) : IAsyncLifeti
         Assert.Equal(ProblemTypes.TooManyRequests, (await ProblemAsync(third)).GetProperty("type").GetString());
         // Another user has their own bucket; a replace shares the uploader's bucket.
         Assert.Equal(HttpStatusCode.Created, (await UploadAsync(client, other.Token, otherKb, Txt(), "o.txt")).StatusCode);
+    }
+
+    private sealed class NoVectorStore : IVectorStore
+    {
+        public Task EnsureCollectionAsync(string collection, int dimensions, CancellationToken ct) => throw new NotSupportedException();
+        public Task<VectorCollectionInfo?> GetCollectionAsync(string collection, CancellationToken ct) => throw new NotSupportedException();
+        public Task UpsertAsync(string collection, IReadOnlyList<VectorPoint> points, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<VectorHit>> SearchAsync(string collection, float[] vector, VectorSearchFilter filter, int limit, float scoreThreshold, CancellationToken ct) => throw new NotSupportedException();
+        public Task SetActiveAsync(string collection, Guid versionId, bool isActive, CancellationToken ct) => throw new NotSupportedException();
+        public Task<long> CountByVersionAsync(string collection, Guid versionId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteByVersionAsync(string collection, Guid versionId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteByDocumentAsync(string collection, Guid documentId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteCollectionAsync(string collection, CancellationToken ct) => throw new NotSupportedException();
     }
 }

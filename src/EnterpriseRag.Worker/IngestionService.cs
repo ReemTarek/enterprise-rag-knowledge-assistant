@@ -102,7 +102,10 @@ public sealed class IngestionService(
 
     /// <summary>
     /// Checks the active index against the live options on every pass (SQL only) and, once a minute, ensures the vector
-    /// collection exists (it is re-created after a Qdrant volume reset). False means: claim nothing this pass.
+    /// collection exists (it is re-created after a Qdrant volume reset). A changed embedding model or a vanished Active collection
+    /// starts (or resumes) the index rebuild first: re-embedding every indexed document into a new collection can take long and
+    /// happens inside this pass, so nothing is claimed meanwhile and queries are refused as an index mismatch until it is
+    /// validated and activated. False means: claim nothing this pass.
     /// </summary>
     private async Task<bool> IndexIsUsableAsync(bool ensureCollection, DateTime now, CancellationToken ct)
     {
@@ -110,6 +113,37 @@ public sealed class IngestionService(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var indexes = scope.ServiceProvider.GetRequiredService<IndexConfigurationService>();
+            var modelChanged = false;
+            try
+            {
+                await indexes.GetActiveAsync(ct);
+            }
+            catch (IndexMismatchException mismatch)
+            {
+                if (mismatch.Reason is IndexMismatchException.EmbeddingModelChanged or IndexMismatchException.EmbeddingDimensionsChanged)
+                {
+                    modelChanged = true;
+                }
+                else if (!ensureCollection)
+                {
+                    throw; // no active index yet: only the once-a-minute pass creates it
+                }
+            }
+
+            if (modelChanged || ensureCollection)
+            {
+                var rebuild = scope.ServiceProvider.GetRequiredService<RebuildIndexHandler>();
+                if (await rebuild.HandleAsync(ct))
+                {
+                    logger.LogWarning("The vector index was rebuilt and a new index configuration is active");
+                }
+                else if (rebuild.Pending)
+                {
+                    LogPaused(rebuild.LastFailureCode ?? "index_rebuild_pending", now);
+                    return false;
+                }
+            }
+
             if (ensureCollection)
             {
                 await indexes.EnsureActiveAsync(ct);
@@ -130,13 +164,17 @@ public sealed class IngestionService(
                 InvalidOperationException invalid when invalid.Message.StartsWith("vector_", StringComparison.Ordinal) => invalid.Message,
                 _ => FailureReasonCodes.Unexpected,
             };
-            if (now - _lastPausedLog >= MinuteGate)
-            {
-                _lastPausedLog = now;
-                logger.LogWarning("Indexing is paused: the index or vector store is not usable ({Code}); no documents are claimed", code);
-            }
-
+            LogPaused(code, now);
             return false;
+        }
+    }
+
+    private void LogPaused(string code, DateTime now)
+    {
+        if (now - _lastPausedLog >= MinuteGate)
+        {
+            _lastPausedLog = now;
+            logger.LogWarning("Indexing is paused: the index or vector store is not usable ({Code}); no documents are claimed", code);
         }
     }
 

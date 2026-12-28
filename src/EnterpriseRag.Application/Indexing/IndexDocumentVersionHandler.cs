@@ -77,24 +77,13 @@ public sealed class IndexDocumentVersionHandler(
         var fileType = version.FileType;
         var storageKey = version.StorageKey;
 
-        var extracted = await ExtractAsync(storageKey, fileType, ct);
-        var sections = extracted.Sections
-            .Select(s => s with { Text = TextNormalizer.Normalize(s.Text) })
-            .Where(s => s.Text.Length > 0)
-            .ToList();
-        var chunks = Chunker.Split(sections, rag.ChunkSize, rag.ChunkOverlap);
-        if (chunks.Count == 0)
-        {
-            throw new DocumentProcessingException(FailureReasonCodes.NoText);
-        }
-
-        var warning = ArabicTextQuality.Assess(fileType, sections.Select(s => s.Text));
+        var (chunks, warning) = await PrepareChunksAsync(storageKey, fileType, ct);
         if (!await TouchAsync(job, ct))
         {
             return await SettleLostRunAsync(job, index, ct);
         }
 
-        var vectorsByChunk = await EmbedAsync(job, chunks, ct);
+        var vectorsByChunk = await EmbedAsync(chunks, () => TouchAsync(job, ct), ct);
         if (vectorsByChunk is null)
         {
             return await SettleLostRunAsync(job, index, ct);
@@ -107,7 +96,7 @@ public sealed class IndexDocumentVersionHandler(
             var batch = new List<VectorPoint>();
             for (var i = start; i < Math.Min(start + options.BatchSize, chunks.Count); i++)
             {
-                batch.Add(ToPoint(job, chunks[i], vectorsByChunk[i]));
+                batch.Add(ToPoint(job.KnowledgeBaseId, job.DocumentId, job.VersionId, chunks[i], vectorsByChunk[i], isActive: false));
             }
 
             await vectors.UpsertAsync(index.Collection, batch, ct);
@@ -118,6 +107,65 @@ public sealed class IndexDocumentVersionHandler(
         }
 
         return await CompleteAsync(job, index, chunks, warning, ct);
+    }
+
+    /// <summary>Open the stored object, extract, normalize and chunk. No chunks means no text.</summary>
+    private async Task<(List<TextChunk> Chunks, string? Warning)> PrepareChunksAsync(string storageKey, DetectedFileType fileType, CancellationToken ct)
+    {
+        var extracted = await ExtractAsync(storageKey, fileType, ct);
+        var sections = extracted.Sections
+            .Select(s => s with { Text = TextNormalizer.Normalize(s.Text) })
+            .Where(s => s.Text.Length > 0)
+            .ToList();
+        var chunks = Chunker.Split(sections, rag.ChunkSize, rag.ChunkOverlap);
+        if (chunks.Count == 0)
+        {
+            throw new DocumentProcessingException(FailureReasonCodes.NoText);
+        }
+
+        return (chunks.ToList(), ArabicTextQuality.Assess(fileType, sections.Select(x => x.Text)));
+    }
+
+    /// <summary>
+    /// Re-embeds one already Indexed version of a live document into <paramref name="target"/> (the Building collection of a
+    /// rebuild): same extraction, chunking and point ids as indexing, points written ACTIVE (the collection is not queried until it
+    /// is activated), chunk rows replaced under the target configuration. Never changes the version's status or the document's
+    /// pointer. Returns the chunk count, or 0 when the version is no longer the document's indexed version (deleted or replaced
+    /// meanwhile: nothing to carry over). Failures are thrown (reason code via <see cref="Classify"/>).
+    /// </summary>
+    public async Task<int> ReindexAsync(Guid knowledgeBaseId, Guid documentId, Guid versionId, ActiveIndex target, CancellationToken ct)
+    {
+        var document = await query.FirstOrDefaultAsync(db.Documents.Where(d => d.Id == documentId && d.KnowledgeBaseId == knowledgeBaseId), ct);
+        var version = document?.Versions.FirstOrDefault(v => v.Id == versionId);
+        if (document is null || version is null || document.IndexedVersionId != versionId || version.Status != DocumentVersionStatus.Indexed)
+        {
+            return 0;
+        }
+
+        var (chunks, _) = await PrepareChunksAsync(version.StorageKey, version.FileType, ct);
+        var vectorsByChunk = await EmbedAsync(chunks, () => Task.FromResult(true), ct) ?? throw new InvalidOperationException("embedding_count_mismatch");
+        await vectors.DeleteByVersionAsync(target.Collection, versionId, ct);
+        for (var start = 0; start < chunks.Count; start += options.BatchSize)
+        {
+            var batch = new List<VectorPoint>();
+            for (var i = start; i < Math.Min(start + options.BatchSize, chunks.Count); i++)
+            {
+                batch.Add(ToPoint(knowledgeBaseId, documentId, versionId, chunks[i], vectorsByChunk[i], isActive: true));
+            }
+
+            await vectors.UpsertAsync(target.Collection, batch, ct);
+        }
+
+        await db.RemoveChunksOfVersionAsync(versionId, target.Id, ct);
+        foreach (var chunk in chunks)
+        {
+            db.Add(DocumentChunk.Create(
+                knowledgeBaseId, documentId, versionId, target.Id, chunk.Index, chunk.TokenCount,
+                chunk.PageStart, chunk.PageEnd, Truncate(chunk.Heading, DocumentChunk.MaxHeadingLength), Sha256Hex(chunk.Text)));
+        }
+
+        await db.SaveChangesAsync(ct);
+        return chunks.Count;
     }
 
     private async Task<IndexOutcome> CompleteAsync(
@@ -217,7 +265,7 @@ public sealed class IndexDocumentVersionHandler(
         }
     }
 
-    private async Task<List<float[]>?> EmbedAsync(IngestionJob job, IReadOnlyList<TextChunk> chunks, CancellationToken ct)
+    private async Task<List<float[]>?> EmbedAsync(IReadOnlyList<TextChunk> chunks, Func<Task<bool>> stillOwned, CancellationToken ct)
     {
         var result = new List<float[]>(chunks.Count);
         foreach (var batch in chunks.Chunk(options.BatchSize))
@@ -234,7 +282,7 @@ public sealed class IndexDocumentVersionHandler(
             }
 
             result.AddRange(vectorsOfBatch);
-            if (!await TouchAsync(job, ct))
+            if (!await stillOwned())
             {
                 return null;
             }
@@ -243,9 +291,9 @@ public sealed class IndexDocumentVersionHandler(
         return result;
     }
 
-    private static VectorPoint ToPoint(IngestionJob job, TextChunk chunk, float[] vector) =>
-        new(ChunkPointId.For(job.VersionId, chunk.Index), vector, new ChunkPayload(
-            job.KnowledgeBaseId, job.DocumentId, job.VersionId, chunk.Index, IsActive: false, chunk.Text,
+    private static VectorPoint ToPoint(Guid knowledgeBaseId, Guid documentId, Guid versionId, TextChunk chunk, float[] vector, bool isActive) =>
+        new(ChunkPointId.For(versionId, chunk.Index), vector, new ChunkPayload(
+            knowledgeBaseId, documentId, versionId, chunk.Index, isActive, chunk.Text,
             chunk.PageStart, chunk.PageEnd, Truncate(chunk.Heading, DocumentChunk.MaxHeadingLength)));
 
     private async Task<IndexOutcome> FailAsync(IngestionJob job, ActiveIndex? index, string code, CancellationToken ct)

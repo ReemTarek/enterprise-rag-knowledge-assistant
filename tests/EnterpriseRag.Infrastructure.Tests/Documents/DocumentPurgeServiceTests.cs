@@ -21,6 +21,7 @@ public sealed class DocumentPurgeServiceTests(SqlServerFixture fixture) : IDispo
     private static readonly DateTime Now = new(2026, 7, 8, 9, 10, 11, DateTimeKind.Utc);
     private readonly string _root = Path.Combine(Path.GetTempPath(), "rag-purge-" + Guid.NewGuid().ToString("N"));
     private readonly Guid _ownerId = Guid.CreateVersion7();
+    private readonly EnterpriseRag.Application.Tests.Fakes.InMemoryVectorStore Vectors = new();
 
     public void Dispose()
     {
@@ -44,6 +45,7 @@ public sealed class DocumentPurgeServiceTests(SqlServerFixture fixture) : IDispo
         services.AddLogging();
         services.AddDocumentPurge(configuration);
         services.AddSingleton<IDateTimeProvider>(clock); // last registration wins: deterministic time
+        services.AddSingleton<IVectorStore>(Vectors);
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -173,5 +175,54 @@ public sealed class DocumentPurgeServiceTests(SqlServerFixture fixture) : IDispo
 
         await hosted.StopAsync(CancellationToken.None);
         Assert.False(await storage.ExistsAsync(expired.Versions.Single().StorageKey, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PurgeService_RemovesVectorsAndChunkRows_OfExpiredDocumentsAndOfExpiredKnowledgeBases_AgainstRealSql()
+    {
+        var (connection, expired, recent, live) = await SeedAsync();
+        Guid configId, deletedKbDocId, deletedKbId;
+        string collection;
+        await using (var sp = InfrastructureHarness.Build(connection, new FakeDateTimeProvider(Now), currentUserId: _ownerId.ToString()))
+        await using (var scope = sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var config = EnterpriseRag.Domain.Indexing.IndexConfiguration.Create("m", 4, 700, 100, EnterpriseRag.Domain.Indexing.IndexConfigurationStatus.Active, Now);
+            db.Add(config);
+            var kb = KnowledgeBase.Create("Doomed", null, _ownerId);
+            db.Add(kb);
+            var doc = Document.Create(kb.Id, "Orphan of a deleted KB", _ownerId);
+            var versionId = Guid.CreateVersion7();
+            var version = doc.AddVersion("x.pdf", DetectedFileType.Pdf, StorageKeys.For(kb.Id, doc.Id, versionId), Now);
+            version.Id = versionId;
+            db.Add(doc);
+            await db.SaveChangesAsync();
+            kb.MarkDeleted(Now.AddMinutes(-90));
+            await db.SaveChangesAsync();
+            configId = config.Id;
+            collection = config.CollectionName;
+            deletedKbDocId = doc.Id;
+            deletedKbId = kb.Id;
+            await Vectors.EnsureCollectionAsync(collection, 4, CancellationToken.None);
+            foreach (var (kbId, docId, vId) in new[] { (expired.KnowledgeBaseId, expired.Id, expired.Versions.Single().Id), (recent.KnowledgeBaseId, recent.Id, recent.Versions.Single().Id), (kb.Id, doc.Id, versionId) })
+            {
+                await Vectors.UpsertAsync(collection, [new VectorPoint(Guid.NewGuid(), new float[4], new ChunkPayload(kbId, docId, vId, 0, true, "t", null, null, "H"))], CancellationToken.None);
+                db.Add(EnterpriseRag.Domain.Indexing.DocumentChunk.Create(kbId, docId, vId, configId, 0, 2, null, null, "H", new string('a', 64)));
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        await using var worker = WorkerProvider(connection, new FakeDateTimeProvider(Now));
+        var result = await worker.GetRequiredService<DocumentPurgeService>().RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal(2, result!.DocumentsPurged); // the expired document and the document of the long-deleted knowledge base
+        var left = Vectors.Snapshot(collection);
+        Assert.Equal([recent.Id], left.Select(p => p.Payload.DocumentId)); // only the recently deleted (still in grace) one keeps its vector
+        await using var check = worker.CreateAsyncScope();
+        var checkDb = check.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal([recent.Id], await checkDb.DocumentChunks.AsNoTracking().Select(c => c.DocumentId).ToListAsync());
+        Assert.DoesNotContain(deletedKbDocId, await ((IAppDbContext)checkDb).AllDocuments.Select(d => d.Id).ToListAsync());
+        Assert.NotEqual(Guid.Empty, deletedKbId);
     }
 }
