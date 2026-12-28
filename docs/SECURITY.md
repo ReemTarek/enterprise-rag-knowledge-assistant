@@ -178,6 +178,27 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   spools a crashed API left behind (tmpfs is wiped when the container restarts); only the `*.tmp` sweep of the Local root on
   the shared volume is effective there.
 
+## Text extraction (Phase 4)
+
+- **Where**: `DocumentProcessor` (Infrastructure, Worker only). PDF through PdfPig 0.1.16 (NuGet id `PdfPig`, Apache-2.0,
+  published by the PdfPig owners; the id `UglyToad.PdfPig` on nuget.org is an unrelated third-party "custom" build and must not
+  be used), DOCX through `ZipEntryReader.OpenBounded` + `XmlReader`, TXT as UTF-8.
+- **Caps**: `Ingestion:MaxExtractedBytes` (default 50 MiB) bounds bytes read, bytes really inflated and extracted characters;
+  `MaxPages` (2000); `ExtractionTimeoutSeconds` (120). A corrupt zip (`InvalidDataException`), the inflate cap
+  (`InflatedSizeLimitException`, an `IOException`), malformed XML, encrypted or truncated PDFs and a timeout all become
+  `extraction_failed`; a file with no text layer or no text runs becomes `no_text`. The exception carries only the code (no inner
+  exception, no parser message), so no document text reaches logs, audit or the database.
+- **XML**: `DtdProcessing.Prohibit`, `XmlResolver = null`, `MaxCharactersFromEntities = 0`: DOCTYPE, external and internal
+  entities are rejected before any entity is read or fetched; extraction never opens a network connection.
+- **Sandbox**: the process-level sandbox is the Worker container itself (non-root, read-only root filesystem, no published
+  ports). A .NET timeout cannot kill a thread stuck inside a parser; it releases the job and the parser stops at the next
+  page or paragraph check. A pathological single PDF page could therefore keep a thread busy until the container is restarted
+  by the claim timeout and the stale sweep.
+- **Arabic PDFs**: PdfPig returns right-to-left text in visual order (reversed lines with presentation forms). `ArabicVisualOrder`
+  restores logical order heuristically; letters whose dots are separate glyphs without a ToUnicode entry (seen with a
+  headless-Edge/Skia print of Noto Sans Arabic) can be lost or degraded. Retrieval over such PDFs is weaker than over DOCX or TXT;
+  Word-made PDFs were not available to measure. See `.superpowers/sdd/2026-12-20-phase4-rag/task-5-report.md`.
+
 ## Known trade-offs and deferred items
 
 - I5 (Phase 11): the failed-login counter is a read-modify-write, so concurrent wrong passwords can lose increments

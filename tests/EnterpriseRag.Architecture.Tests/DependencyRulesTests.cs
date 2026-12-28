@@ -24,6 +24,7 @@ public class DependencyRulesTests
         "Amazon",
         "Qdrant",
         "OllamaSharp",
+        "UglyToad",
         "MediatR",
         "Microsoft.Data.SqlClient",
     };

@@ -28,4 +28,8 @@
     <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\InMemoryVectorStore.cs" Link="Fakes\InMemoryVectorStore.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Extraction\Fixtures\*.pdf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

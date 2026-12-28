@@ -87,4 +87,16 @@ public static class DependencyInjection
         services.AddSingleton<IFileScanner, NoOpFileScanner>();
         return services;
     }
+
+    /// <summary>
+    /// Text extraction for the Worker: validated <c>Ingestion</c> options (plus the plain <see cref="IngestionOptions"/>
+    /// instance) and the <see cref="IDocumentProcessor"/> (PDF via PdfPig, DOCX via bounded zip + XmlReader, TXT).
+    /// </summary>
+    public static IServiceCollection AddDocumentExtraction(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddValidatedOptions<IngestionOptions>(configuration, IngestionOptions.SectionName);
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<IngestionOptions>>().Value);
+        services.AddSingleton<IDocumentProcessor>(sp => new Extraction.DocumentProcessor(sp.GetRequiredService<IngestionOptions>()));
+        return services;
+    }
 }
