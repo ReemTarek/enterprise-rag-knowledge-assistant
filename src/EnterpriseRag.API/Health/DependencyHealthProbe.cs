@@ -37,3 +37,15 @@ public sealed class DependencyHealthProbe(HealthCheckService health, TimeProvide
         }
     }
 }
+
+/// <summary>One dependency: its name, status and an allow-listed code (<c>HealthCodes</c>).</summary>
+public sealed record DependencyCheckDto(string Name, string Status, string Code);
+
+/// <summary>Body of <c>GET /api/admin/dependencies</c>.</summary>
+public sealed record DependencyHealthResponse(string Status, long TotalDurationMs, IReadOnlyList<DependencyCheckDto> Checks)
+{
+    public static DependencyHealthResponse From(HealthReport report) => new(
+        report.Status.ToString(),
+        (long)report.TotalDuration.TotalMilliseconds,
+        report.Entries.Select(e => new DependencyCheckDto(e.Key, e.Value.Status.ToString(), HealthEndpoints.CodeOf(e.Value))).ToList());
+}

@@ -63,11 +63,11 @@ public sealed class OllamaHttpClient(
                     try
                     {
                         return await JsonSerializer.DeserializeAsync<TResponse>(stream, Json, cts.Token)
-                            ?? throw new InvalidOperationException("ai_response_invalid");
+                            ?? throw new InvalidOperationException(FailureReasonCodes.AiResponseInvalid);
                     }
                     catch (JsonException)
                     {
-                        throw new InvalidOperationException("ai_response_invalid");
+                        throw new InvalidOperationException(FailureReasonCodes.AiResponseInvalid);
                     }
                 }
 
@@ -81,7 +81,7 @@ public sealed class OllamaHttpClient(
                 if (status is < 500 and not 429 and not 408)
                 {
                     logger.LogWarning("Ollama rejected the request (HTTP {Status})", status);
-                    throw new InvalidOperationException("ai_request_rejected");
+                    throw new InvalidOperationException(FailureReasonCodes.AiRequestRejected);
                 }
 
                 reason = "http_" + status;

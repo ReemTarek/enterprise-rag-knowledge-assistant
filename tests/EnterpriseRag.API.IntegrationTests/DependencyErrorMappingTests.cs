@@ -86,4 +86,26 @@ public sealed class DependencyErrorMappingTests : IAsyncLifetime
         Assert.DoesNotContain(ApiFactory.SecretMessage, raw);
         Assert.DoesNotContain("embedding_model_changed", raw);
     }
+
+    [Theory]
+    [InlineData("ai_request_rejected")]
+    [InlineData("ai_response_invalid")]
+    public async Task OllamaRejectionOrUnreadableAnswer_IsA503_WithItsStableCode_NotAnErrorLoggedFiveHundred(string code)
+    {
+        var response = await _client.GetAsync($"/test/ai-fault/{code}");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(code, body.GetProperty("code").GetString());
+        Assert.Equal("https://enterprise-rag.local/problems/service-unavailable", body.GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task OtherInvalidOperations_StayAnInternalError_AndNeverEchoTheirMessage()
+    {
+        var response = await _client.GetAsync("/test/ai-fault/" + ApiFactory.SecretMessage);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.DoesNotContain(ApiFactory.SecretMessage, await response.Content.ReadAsStringAsync());
+    }
 }

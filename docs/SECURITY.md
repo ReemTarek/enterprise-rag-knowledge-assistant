@@ -288,28 +288,41 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   and at most 32 KiB (`[RequestSizeLimit]`, enforced by Kestrel; the in-memory test host does not enforce it, so the attribute is pinned
   by a reflection test); the responses carry `Cache-Control: no-store`. A question over `Rag:MaxQuestionChars` or empty is a 400 whose
   messages never repeat it.
-- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window) partitions by the authenticated user id
+- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window of `RateLimit:WindowSeconds` = 60 s; tests widen the window so a count-based assertion cannot straddle a boundary) partitions by the authenticated user id
   (`sub`), not by IP (tested: two users behind one address have separate budgets); an unauthenticated request falls to the IP bucket
-  and is rejected with 401 anyway. Every request counts, including invalid and 404 ones, so the limit cannot be used to probe. On top
+  and is rejected with 401 later in the pipeline, but the limiter runs BEFORE authentication, so an anonymous caller who exhausts the shared per-IP bucket gets a 429 instead of the 401. Every request counts, including invalid and 404 ones, so the limit cannot be used to probe. On top
   of it one Ollama host is protected by the chat concurrency gate (`Ai:Ollama:MaxConcurrentChats`, bounded wait, then a 503 `busy`).
 - **Dependency failures never leak internals.** `DependencyUnavailableException`, `ServiceBusyException` and `IndexMismatchException`
   become 503 problems whose body carries a `code` from a fixed allow-list (`embedding_unavailable`, `chat_unavailable`,
   `vector_store_unavailable`, `timeout`, `database_unavailable`, `index_mismatch`, `busy`; an unknown code becomes
   `dependency_unavailable`). The exception message, its inner exception, hosts, ports and URLs are not in the body and not in the log
   (one Warning line with the code and the exception type name). Pinned with exceptions that carry marker text and internal addresses.
-- **No text in logs or audit (API level).** `AnswerSecurityTests` captures every Serilog event of the running host (all levels and
-  categories, with properties and exceptions) and the audit table and asserts that the question, the answer, a chunk's text, a document
-  title and a file name appear nowhere, for a success, an "insufficient" answer, a 404, a 400, a 429 and a 503 (two mutations that log the
-  exception text or the question turn it red).
-- **`GET /health/dependencies` is anonymous** (as the plan specifies; like the other probes) and reveals, per dependency, only name,
-  status and a stable code. Each call reaches out to Ollama and Qdrant, so the report is cached for 5 s (an anonymous caller cannot
-  amplify requests against the Ollama host) and the checks have a 5 s timeout. It is not part of `/health/ready`: readiness (and the
-  container health check) must not depend on Ollama. Trade-off: anyone who can reach the API can see whether Ollama and Qdrant are up and
-  whether a model is missing; behind the Compose `web` proxy this is the same exposure as `/health/ready`. Restrict it at the proxy if that
-  is not acceptable.
+- **No text in logs or audit (API level).** `AnswerSecurityTests` captures every Serilog event of the running host with the minimum level AND
+every `Serilog:MinimumLevel:Override` of `appsettings.json` forced to Verbose (so framework categories at Trace/Debug are included), with
+properties and exceptions, plus the audit table, and asserts that the question, the answer, a chunk's text, a document title and a file
+name appear nowhere, for a success, an "insufficient" answer, a 404, a 400, a 429 and a 503. This found a real leak: at Trace, MVC
+(`ControllerActionInvoker`) logs the action arguments through `ToString()`, and the generated record printer wrote the question into the
+line. `AnswerRequest`, `AnswerQuestionCommand`, `AnswerDto` and `CitationDto` now override `ToString()` with a redacted form. Honest scope:
+the guarantee is "nothing in OUR code and nothing in the framework categories exercised by these tests logs that text, at any level, in the
+tested paths"; a new framework logger or a new DTO that carries text is not covered until a test exercises it. The default levels
+(Information, framework Warning) never reach those Trace lines; Trace/Debug should not be enabled in production regardless.
+- **`GET /api/admin/dependencies` (admin only).** Ollama and Qdrant status (name, status, stable code; no host, URL or model name). It replaces
+  an earlier anonymous `/health/dependencies`, which was wrong twice: in the Compose deployment the `web` proxy forwards only
+  `/health/live` and `/health/ready` (every other `/health/*` is 404) and the API container publishes no port, so the anonymous endpoint was
+  unreachable there; and anonymous exposure told anyone who could reach a host-run API whether Ollama and its models were up. Admin-only is
+  reachable through the proxy (`/api/` is forwarded), needs a token, and each call still reaches out to Ollama and Qdrant, so the report is
+  cached for 5 s and the checks have a 5 s timeout (the per-user answer limit does not apply: an admin is trusted, the cache bounds the
+  load). It is not part of `/health/ready`: readiness (and the container health check) must not depend on Ollama. Tests: admin 200, member
+  403, anonymous 401, the old anonymous route gone.
 - **Compose.** The API container joins the non-internal `egress` network (with the worker; nothing else) to reach Ollama through
   `host.docker.internal`, and reaches Qdrant (`vectordb`) over the internal `backend` network. Its Ollama and Qdrant settings contain no
   secret (`QDRANT_API_KEY`, optional, comes from `.env`). The embedding model and dimensions must equal the worker's.
+- **Egress trade-off (API and Worker containers).** Docker cannot restrict a non-internal network to one destination, so the `egress` network
+  gives both containers a route to the whole outside world, not just Ollama. The API is the exposed service: an SSRF or remote-code-execution
+  bug in it would gain an outbound route it did not have before (exfiltration, callbacks), and `host.docker.internal` also reaches every
+  port the host listens on, not only 11434. Mitigations NOT done (future hardening): a host firewall rule on the Docker bridge that allows only
+  the Ollama port on the host and drops the rest, or an Ollama-only forward proxy container on an internal network that holds the only
+  egress route. The code contains no user-supplied URL fetch, which is what keeps this at "defence in depth missing", not "known hole".
 
 ## Known trade-offs and deferred items
 

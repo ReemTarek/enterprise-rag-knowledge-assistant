@@ -41,6 +41,12 @@ public static class FailureReasonCodes
     /// <summary>Chat adapter code for <see cref="DependencyUnavailableException"/>; not an ingestion failure code.</summary>
     public const string ChatUnavailable = "chat_unavailable";
 
+    /// <summary>Ollama answered a request with a 4xx (it refused the request): a deployment or configuration problem, shown to clients as 503 with this code.</summary>
+    public const string AiRequestRejected = "ai_request_rejected";
+
+    /// <summary>Ollama answered with a body the adapter cannot read (wrong shape, wrong count): shown to clients as 503 with this code.</summary>
+    public const string AiResponseInvalid = "ai_response_invalid";
+
     /// <summary>Transient codes are retried automatically (bounded); the others fail the version for good.</summary>
     public static readonly IReadOnlyList<string> TransientCodes = [EmbeddingUnavailable, VectorStoreUnavailable, Timeout, WorkerLost, IndexMismatch, DatabaseUnavailable];
 

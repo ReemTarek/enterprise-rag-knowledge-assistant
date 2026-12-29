@@ -185,7 +185,7 @@ the index rebuild flow (Task 7).
 
 Ollama runs natively on Windows, outside Compose (unchanged). The API on the host uses
 `http://localhost:11434`. A container that needs host Ollama must use
-`http://host.docker.internal:11434`. In the deploy profile both the `api` and the `worker` do (`/health/dependencies` of the API shows whether Ollama and its two models are reachable; `Rag:MaxAnswerTokens` (700) caps one answer, `Rag:MaxContextTokens` (3000 estimated tokens) bounds the prompt context so system rules + question + context + answer fit `NumCtx` 6144).
+`http://host.docker.internal:11434`. In the deploy profile both the `api` and the `worker` do (the admin route `GET /api/admin/dependencies` shows whether Ollama and its two models are reachable; `Rag:MaxAnswerTokens` (700) caps one answer, `Rag:MaxContextTokens` (3000 estimated tokens) bounds the prompt context so system rules + question + context + answer fit `NumCtx` 6144).
 
 Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
 download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
@@ -288,7 +288,7 @@ The web image (nginx) proxies `/api/` and `/health/live|ready` to the API and se
 never appended), `X-Real-IP` and `X-Forwarded-Proto`. The API ignores these unless `ForwardedHeaders__Enabled=true` with
 `ForwardedHeaders__KnownNetworks__N` / `__KnownProxies__N` naming the proxy; the Compose deploy profile uses the Docker
 private ranges `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. Without it every client shares one per-IP rate-limit
-bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11).
+bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11). The `/api/` location waits up to 330 s (`proxy_read_timeout`/`proxy_send_timeout`) because one answer can legitimately take chat slot wait 60 s + query embedding up to 2 x 30 s + chat 180 s = 300 s at the API; a shorter proxy timeout would turn a slow answer into an nginx 504 that is not an API problem response (`scripts/nginx-config.test.mjs` pins the relation).
 
 ## Deployment (Docker Compose, single machine)
 
@@ -391,7 +391,7 @@ Health checks:
 
 Networks: `backend` is `internal: true` (no route to the outside world; verified: the worker gets "Network is
 unreachable" for an internet address, the web container cannot resolve `db`); `frontend` connects only `web` and
-`api`. The `egress` network (not internal) is attached to the worker and the api only (nothing else), so they can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`): the worker to embed documents, the api to embed questions and call the chat model. Qdrant is reached over `backend` (`http://vectordb:6333`, `Qdrant__BaseUrl` is fixed in the file; `Qdrant__ApiKey` comes from `.env`). The api and the worker take the SAME `OLLAMA_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` from `.env`; `CHAT_MODEL` (default `qwen3:8b`) is read by the api only. Neither Ollama nor Qdrant is contacted at startup and neither is part of `/health/ready`, which is why the container smoke test passes without Ollama (`GET /health/dependencies` reports them separately).
+`api`. The `egress` network (not internal) is attached to the worker and the api only (nothing else), so they can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`): the worker to embed documents, the api to embed questions and call the chat model. **Trade-off:** Docker cannot restrict a non-internal network to one destination, so these two containers can reach the whole outside world, and `host.docker.internal` reaches every port the host listens on (see SECURITY.md). Not done, future hardening: a host firewall rule on the bridge that allows only the Ollama port, or an Ollama-only forward proxy on an internal network. Qdrant is reached over `backend` (`http://vectordb:6333`, `Qdrant__BaseUrl` is fixed in the file; `Qdrant__ApiKey` comes from `.env`). The api and the worker take the SAME `OLLAMA_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` from `.env`; `CHAT_MODEL` (default `qwen3:8b`) is read by the api only. Neither Ollama nor Qdrant is contacted at startup and neither is part of `/health/ready`, which is why the container smoke test passes without Ollama (the admin-only `GET /api/admin/dependencies` reports them separately).
 
 Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
 `/var/lib/enterprise-rag/documents` in `api` and `worker`, for document storage). The API and Worker images create

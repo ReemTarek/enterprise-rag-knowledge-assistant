@@ -109,6 +109,10 @@ public sealed class TestEndpointsController : ControllerBase
     public IActionResult Unavailable(string code) =>
         throw new EnterpriseRag.Application.Common.DependencyUnavailableException(code, new InvalidOperationException(ApiFactory.SecretMessage));
 
+    /// <summary>What the Ollama adapter throws for a 4xx or an unreadable body (an InvalidOperationException whose message is a stable code).</summary>
+    [HttpGet("ai-fault/{message}")]
+    public IActionResult AiFault(string message) => throw new InvalidOperationException(message);
+
     [HttpGet("busy")]
     public IActionResult Busy() => throw new EnterpriseRag.Application.Common.ServiceBusyException();
 

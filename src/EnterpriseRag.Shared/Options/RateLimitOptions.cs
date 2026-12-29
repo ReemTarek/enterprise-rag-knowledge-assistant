@@ -26,4 +26,8 @@ public sealed class RateLimitOptions
     /// <summary>Questions to the answer endpoint, per signed-in user (every question costs an embedding and a chat call on one shared Ollama host).</summary>
     [Range(1, 100_000)]
     public int AnswerPermitsPerMinute { get; set; } = 10;
+
+    /// <summary>Length of every fixed window in seconds: 60 in production (the "per minute" above); tests raise it so a count-based assertion cannot straddle a window boundary.</summary>
+    [Range(1, 3600)]
+    public int WindowSeconds { get; set; } = 60;
 }

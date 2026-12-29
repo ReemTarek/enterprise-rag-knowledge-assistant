@@ -39,7 +39,7 @@ public sealed partial class GlobalExceptionHandler(
 
         var problem = Map(exception);
         var status = problem.Status!.Value;
-        if (exception is DependencyUnavailableException or ServiceBusyException or IndexMismatchException)
+        if (exception is DependencyUnavailableException or ServiceBusyException or IndexMismatchException || IsAiAdapterFault(exception))
         {
             // An outage is expected operations noise, not a defect: Warning, the stable code only (never the exception, its message or inner).
             LogDependencyUnavailable(logger, problem.Extensions["code"]?.ToString(), exception.GetType().Name, correlationId);
@@ -103,6 +103,7 @@ public sealed partial class GlobalExceptionHandler(
         ConflictException => Problem(StatusCodes.Status409Conflict, "Conflict", exception.Message),
         BadHttpRequestException bad => Problem(bad.StatusCode, ReasonPhrases.GetReasonPhrase(bad.StatusCode), "The request could not be processed."),
         DependencyUnavailableException unavailable => Unavailable(unavailable.Code, ProblemTypes.ServiceUnavailable),
+        InvalidOperationException fault when IsAiAdapterFault(fault) => Unavailable(fault.Message, ProblemTypes.ServiceUnavailable),
         ServiceBusyException => Busy(),
         IndexMismatchException => Unavailable(FailureReasonCodes.IndexMismatch, ProblemTypes.IndexMismatch),
         _ => Problem(
@@ -155,6 +156,10 @@ public sealed partial class GlobalExceptionHandler(
         return problem;
     }
 
+    /// <summary>The Ollama adapter signals a 4xx or an unreadable answer with an InvalidOperationException whose whole message is one of two stable codes (never text).</summary>
+    private static bool IsAiAdapterFault(Exception exception) =>
+        exception is InvalidOperationException { Message: FailureReasonCodes.AiRequestRejected or FailureReasonCodes.AiResponseInvalid };
+
     private const string RetryAfterExtension = "__retryAfterSeconds";
     private const int RetryAfterBusySeconds = 5;
 
@@ -162,6 +167,8 @@ public sealed partial class GlobalExceptionHandler(
     {
         FailureReasonCodes.EmbeddingUnavailable,
         FailureReasonCodes.ChatUnavailable,
+        FailureReasonCodes.AiRequestRejected,
+        FailureReasonCodes.AiResponseInvalid,
         FailureReasonCodes.VectorStoreUnavailable,
         FailureReasonCodes.Timeout,
         FailureReasonCodes.DatabaseUnavailable,

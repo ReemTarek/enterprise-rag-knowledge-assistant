@@ -133,7 +133,14 @@ public sealed class AnswerWorld : IAsyncDisposable
             ["Ai:Ollama:EmbeddingModel"] = model,
             ["Ai:Ollama:EmbeddingDimensions"] = Dimensions.ToString(),
             ["Rag:ScoreThreshold"] = "0.2",
+            // Every level and every category: the appsettings overrides (Microsoft.AspNetCore etc. at Warning) would otherwise hide Trace/Debug records.
             ["Serilog:MinimumLevel:Default"] = "Verbose",
+            ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore"] = "Verbose",
+            ["Serilog:MinimumLevel:Override:Microsoft.EntityFrameworkCore"] = "Verbose",
+            ["Serilog:MinimumLevel:Override:System"] = "Verbose",
+            ["Serilog:MinimumLevel:Override:Microsoft"] = "Verbose",
+            // One long window: a count-based assertion must never straddle a window boundary (the old flake).
+            ["RateLimit:WindowSeconds"] = "3600",
         };
         foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
         {

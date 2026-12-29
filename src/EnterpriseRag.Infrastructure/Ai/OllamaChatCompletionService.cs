@@ -36,7 +36,7 @@ public sealed class OllamaChatCompletionService(OllamaHttpClient client, OllamaO
 
             if (response.Message?.Content is null)
             {
-                throw new InvalidOperationException("ai_response_invalid");
+                throw new InvalidOperationException(FailureReasonCodes.AiResponseInvalid);
             }
 
             return new ChatCompletionResult(ThinkBlockStripper.Strip(response.Message.Content));

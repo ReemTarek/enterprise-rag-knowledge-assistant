@@ -120,10 +120,10 @@ public static class AuthenticationSetup
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(LoginRateLimitPolicy, context => PerIp(context, Limits(context).LoginPermitsPerMinute));
-            options.AddPolicy(RefreshRateLimitPolicy, context => PerIp(context, Limits(context).RefreshPermitsPerMinute));
-            options.AddPolicy(UploadRateLimitPolicy, context => PerUser(context, Limits(context).UploadPermitsPerMinute));
-            options.AddPolicy(AnswerRateLimitPolicy, context => PerUser(context, Limits(context).AnswerPermitsPerMinute));
+            options.AddPolicy(LoginRateLimitPolicy, context => PerIp(context, Limits(context).LoginPermitsPerMinute, Limits(context).WindowSeconds));
+            options.AddPolicy(RefreshRateLimitPolicy, context => PerIp(context, Limits(context).RefreshPermitsPerMinute, Limits(context).WindowSeconds));
+            options.AddPolicy(UploadRateLimitPolicy, context => PerUser(context, Limits(context).UploadPermitsPerMinute, Limits(context).WindowSeconds));
+            options.AddPolicy(AnswerRateLimitPolicy, context => PerUser(context, Limits(context).AnswerPermitsPerMinute, Limits(context).WindowSeconds));
             options.OnRejected = async (context, _) =>
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
@@ -144,10 +144,10 @@ public static class AuthenticationSetup
         context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value;
 
     /// <summary>
-    /// Per signed-in user (needs authentication to run BEFORE the limiter, see Program.cs); anonymous requests (which are
-    /// rejected with 401 later) fall back to the client IP.
+    /// Per signed-in user (needs authentication to run BEFORE the limiter, see Program.cs); anonymous requests (answered 401 later, but the limiter runs first, so they can get 429 before that; they
+    /// share the per-IP bucket) fall back to the client IP.
     /// </summary>
-    private static RateLimitPartition<string> PerUser(HttpContext context, int permitsPerMinute)
+    private static RateLimitPartition<string> PerUser(HttpContext context, int permitsPerMinute, int windowSeconds)
     {
         var user = context.User.FindFirst(SubjectClaim)?.Value;
         return RateLimitPartition.GetFixedWindowLimiter(
@@ -155,19 +155,19 @@ public static class AuthenticationSetup
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = permitsPerMinute,
-                Window = TimeSpan.FromMinutes(1),
+                Window = TimeSpan.FromSeconds(windowSeconds),
                 QueueLimit = 0,
                 AutoReplenishment = true,
             });
     }
 
-    private static RateLimitPartition<string> PerIp(HttpContext context, int permitsPerMinute) =>
+    private static RateLimitPartition<string> PerIp(HttpContext context, int permitsPerMinute, int windowSeconds) =>
         RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = permitsPerMinute,
-                Window = TimeSpan.FromMinutes(1),
+                Window = TimeSpan.FromSeconds(windowSeconds),
                 QueueLimit = 0,
                 AutoReplenishment = true,
             });

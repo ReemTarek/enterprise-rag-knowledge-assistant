@@ -1,0 +1,52 @@
+// The deployed SPA proxy must never give up on /api/ before the API does: a slow answer would otherwise become an nginx 504
+// (HTML, not the API problem format) while the API is still working. The API's worst case is read from its own defaults.
+// Run: node --test scripts/nginx-config.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const template = readFileSync(path.join(repoRoot, 'frontend/enterprise-rag-web/nginx/default.conf.template'), 'utf8');
+const options = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Shared/Options/OllamaOptions.cs'), 'utf8');
+const apiSettings = JSON.parse(readFileSync(path.join(repoRoot, 'src/EnterpriseRag.API/appsettings.json'), 'utf8'));
+
+const optionDefault = (name) => {
+  const match = new RegExp(`public int ${name} \\{ get; set; \\} = (\\d+);`).exec(options);
+  assert.ok(match, `${name} default not found in OllamaOptions.cs`);
+  return Number(match[1]);
+};
+
+const locationBlock = (header) => {
+  const start = template.indexOf(header);
+  assert.ok(start >= 0, `${header} block not found`);
+  return template.slice(start, template.indexOf('\n    }', start));
+};
+
+const seconds = (block, directive) => {
+  const match = new RegExp(`${directive}\\s+(\\d+)s;`).exec(block);
+  assert.ok(match, `${directive} not set in block`);
+  return Number(match[1]);
+};
+
+/** Worst case of one answer request: wait for a chat slot + query embedding (1 + retries attempts) + one chat call. */
+const apiWorstCaseSeconds = () => {
+  const chatTimeout = apiSettings.Ai?.Ollama?.TimeoutSeconds ?? optionDefault('TimeoutSeconds');
+  const queue = optionDefault('QueueWaitSeconds');
+  const embedding = optionDefault('QueryTimeoutSeconds') * (1 + optionDefault('QueryMaxRetries'));
+  return queue + embedding + chatTimeout;
+};
+
+test('the /api/ proxy timeouts exceed the API worst case for one answer (queue wait + query embedding + chat)', () => {
+  const api = locationBlock('location ^~ /api/ {');
+  const worst = apiWorstCaseSeconds();
+  assert.ok(worst >= 300, `sanity: the worst case should be read from the options (got ${worst})`);
+  assert.ok(seconds(api, 'proxy_read_timeout') > worst, `proxy_read_timeout must exceed ${worst} s`);
+  assert.ok(seconds(api, 'proxy_send_timeout') > worst, `proxy_send_timeout must exceed ${worst} s`);
+});
+
+test('the /api/ proxy timeout stays bounded (a stuck upstream must not hold a connection for ever)', () => {
+  const api = locationBlock('location ^~ /api/ {');
+  assert.ok(seconds(api, 'proxy_read_timeout') <= 900);
+});

@@ -232,7 +232,7 @@ bodies (`rag.question.asked` and `rag.answer.produced` audit entries hold ids, l
 |---|---|---|
 | `GET /health/live` | anonymous | 200 process is up |
 | `GET /health/ready` | anonymous | 200 database reachable, 503 otherwise (names and status only) |
-| `GET /health/dependencies` | anonymous | Ollama (`ollama`) and Qdrant (`qdrant`) reachability: `{ status, totalDurationMs, checks: [{ name, status, code }] }`, 200 when both are healthy, 503 otherwise. `code` is one of `ok`, `ollama_unreachable`, `ollama_model_missing`, `vector_store_unavailable`; no host, URL, model name or exception text. Cached for 5 s (`Health:DependenciesCacheSeconds`), `Cache-Control: no-store`. **Never part of `/health/ready`** (the API is ready without Ollama or Qdrant) |
+| `GET /api/admin/dependencies` | admin | Ollama (`ollama`) and Qdrant (`qdrant`) reachability: `{ status, totalDurationMs, checks: [{ name, status, code }] }`. Always 200 when the caller is an admin (403 for members, 401 anonymous); the verdict is `status` (`Healthy`/`Degraded`/`Unhealthy`). `code` is one of `ok`, `ollama_unreachable`, `ollama_model_missing`, `vector_store_unavailable`; no host, URL, model name or exception text. Cached 5 s (`Health:DependenciesCacheSeconds`), `Cache-Control: no-store`. **Never part of `/health/ready`** (the API is ready without Ollama or Qdrant). It replaces an anonymous `/health/dependencies` that the deployed proxy could not reach (only `/health/live` and `/health/ready` are forwarded) |
 | `GET /` | anonymous | plain text banner |
 
 Swagger UI is enabled in Development only. The OpenAPI document lists every route with its status codes and

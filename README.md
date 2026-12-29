@@ -231,7 +231,7 @@ curl -s http://127.0.0.1:5180/api/me -H "Authorization: Bearer <accessToken>"
 Answers come from documents that the Worker has finished indexing, so Ollama must be running on the host with both models pulled
 (`ollama pull bge-m3` and `ollama pull qwen3:8b`) and a document must be `Indexed` (check its `status` in
 `GET /api/knowledge-bases/{id}/documents`). Without Ollama everything else keeps working: documents stay `Uploaded` and a question gets a
-503 problem (`code: embedding_unavailable`). `GET /health/dependencies` shows whether Ollama (with both models) and Qdrant are reachable.
+503 problem (`code: embedding_unavailable`). An admin can call `GET /api/admin/dependencies` to see whether Ollama (with both models) and Qdrant are reachable (the deployed proxy forwards only `/api/`, `/health/live` and `/health/ready`; the anonymous `/health/dependencies` was removed).
 
 ```bash
 # <token> is the accessToken of a user who is a member of the knowledge base (Viewer is enough); <kb> is its id.
@@ -241,8 +241,9 @@ curl -s -X POST http://127.0.0.1:5180/api/knowledge-bases/<kb>/answer \
 # {"answer":"... [1].","language":"en","insufficientInformation":false,
 #  "citations":[{"marker":1,"documentId":"...","documentTitle":"Leave policy","versionId":"...","versionNumber":1,
 #                "pageStart":null,"pageEnd":null,"heading":null,"chunkId":"...","score":0.7}]}
-# Through the Compose deployment use http://127.0.0.1:8080 instead of :5180.
-curl -s http://127.0.0.1:5180/health/dependencies   # {"status":"Healthy","checks":[{"name":"ollama","status":"Healthy","code":"ok"},...]}
+# Through the Compose deployment use http://127.0.0.1:8080 (the web proxy) instead of :5180 for every /api/ call, including this one.
+curl -s http://127.0.0.1:5180/api/admin/dependencies -H "Authorization: Bearer <adminToken>"
+# {"status":"Healthy","totalDurationMs":12,"checks":[{"name":"ollama","status":"Healthy","code":"ok"},{"name":"qdrant","status":"Healthy","code":"ok"}]}
 ```
 
 Limits, stated plainly: at most 10 questions per user per minute (429 with `Retry-After`), questions up to 2000 characters, an answer is

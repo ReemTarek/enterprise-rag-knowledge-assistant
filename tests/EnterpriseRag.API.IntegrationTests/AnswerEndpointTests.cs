@@ -236,6 +236,33 @@ public sealed class AnswerEndpointTests(ApiDatabaseFixture db) : IAsyncLifetime
     }
 
     [Fact]
+    public void RateLimit_DefaultWindowIs60Seconds()
+    {
+        Assert.Equal(60, new RateLimitOptions().WindowSeconds);
+    }
+
+    [Fact]
+    public async Task Answer_RateLimit_WindowComesFromConfiguration_AndPermitsReturnWhenItEnds()
+    {
+        await using var shortWindow = AnswerWorld.Create(db, new Dictionary<string, string?>
+        {
+            ["RateLimit:AnswerPermitsPerMinute"] = "1",
+            ["RateLimit:WindowSeconds"] = "3",
+        });
+        var owner = await CreateUserAsync(shortWindow.Factory, "window");
+        var (kb, _) = await CreateKbAsync(shortWindow.Client, owner.Token, "Window");
+        await shortWindow.AskAsync(owner.Token, kb, Question);
+        var rejected = await shortWindow.AskAsync(owner.Token, kb, Question);
+        var retryAfter = int.Parse(Assert.Single(rejected.Headers.GetValues("Retry-After")));
+
+        await Task.Delay(TimeSpan.FromSeconds(3.5));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.InRange(retryAfter, 1, 3); // a 60 s window would say up to 60
+        Assert.Equal(HttpStatusCode.OK, (await shortWindow.AskAsync(owner.Token, kb, Question)).StatusCode);
+    }
+
+    [Fact]
     public async Task Answer_RateLimit_RequestOverTheLimit_Returns429WithRetryAfter()
     {
         await using var limited = AnswerWorld.Create(db, new Dictionary<string, string?> { ["RateLimit:AnswerPermitsPerMinute"] = "3" });
@@ -250,7 +277,7 @@ public sealed class AnswerEndpointTests(ApiDatabaseFixture db) : IAsyncLifetime
         var rejected = await limited.AskAsync(owner.Token, kb, Question);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
-        Assert.True(int.Parse(Assert.Single(rejected.Headers.GetValues("Retry-After"))) is >= 1 and <= 60);
+        Assert.True(int.Parse(Assert.Single(rejected.Headers.GetValues("Retry-After"))) is >= 1 and <= 3600); // the world uses one 3600 s window (see AnswerWorld)
         Assert.Equal("https://enterprise-rag.local/problems/too-many-requests", (await JsonAsync(rejected)).GetProperty("type").GetString());
     }
 
