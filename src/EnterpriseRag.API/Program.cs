@@ -6,6 +6,8 @@ using EnterpriseRag.API.Services;
 using EnterpriseRag.Application;
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Infrastructure;
+using EnterpriseRag.Infrastructure.Ai;
+using EnterpriseRag.Infrastructure.VectorStore;
 using EnterpriseRag.Shared.Options;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
@@ -63,8 +65,13 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 // Document files: needs Storage__Provider and Storage__Local__RootPath (or Storage__S3__*) in every host that runs the API.
 builder.Services.AddDocumentStorage(builder.Configuration);
-builder.Services.AddValidatedOptions<AiOptions>(builder.Configuration, "Ai");
+// Answers: the Ollama and Qdrant adapters are registered (singletons, never contacted at startup) for retrieval and the answer
+// handler. Indexing handlers are Worker-only and are NOT registered here.
+builder.Services.AddOllamaAi(builder.Configuration);
+builder.Services.AddQdrantVectorStore(builder.Configuration);
 builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<RagOptions>>().Value);
+builder.Services.AddAnswering();
 
 builder.Services.AddControllers()
     // Malformed JSON gets a generic model-state message instead of the parser's (which can quote the input).

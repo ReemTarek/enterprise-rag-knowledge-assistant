@@ -5,9 +5,9 @@ reference for Compose, configuration and deployment. Decision record: ADR 0006.
 
 ## Local environment (Docker Compose)
 
-`docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the service
-`sqlserver` (SQL Server 2022, pinned tag `2022-CU14-ubuntu-22.04`) published on `127.0.0.1:1433` for the API/E2E
-running on the host, and **`deploy`** = the whole application (see "Deployment" below). Naming `sqlserver` on the
+`docker-compose.yml` has two profiles that never share containers, networks or volumes: **`dev`** = the services
+`sqlserver` (SQL Server 2022, pinned tag `2022-CU14-ubuntu-22.04`) published on `127.0.0.1:1433` and `qdrant` (vector
+database, see "Qdrant") published on `127.0.0.1:6333`, both for the API/E2E running on the host, and **`deploy`** = the whole application (see "Deployment" below). Naming `sqlserver` on the
 command line activates its profile, so the dev command is unchanged; a profile-less `docker compose down` touches
 nothing, use `--profile dev`.
 
@@ -85,10 +85,12 @@ dotnet user-secrets set "Seed:AdminPassword" "<strong password>" --project src/E
 | `Storage__MaxFileSizeBytes` | no | 26214400 (25 MiB) | enforced on the bytes actually streamed, never on Content-Length (1 to 1 GiB) |
 | `Storage__Local__RootPath` | when `Local` | none | a directory outside the web root and never served directly; Compose uses `/var/lib/enterprise-rag/documents` (volume `documents-data`); `appsettings.Development.json` uses the relative path `../../.data/documents`, which resolves against the working directory of `dotnet run` (`src/EnterpriseRag.API`) to the git-ignored `.data/documents` under the repo root (set an absolute path if you start the API from elsewhere); the API and the Worker fail fast without it; the E2E stack script uses a temp directory per run |
 | `RateLimit__UploadPermitsPerMinute` | no | 20 | document uploads and replacements per user per minute (the E2E stack raises it) |
+| `RateLimit__WindowSeconds` | no | 60 | length of the fixed window (1-3600) of ALL four rate-limit policies (login, refresh, upload, answer); other values change what "per minute" means. Keep 60 in production |
 | `Storage__S3__BucketName`, `Storage__S3__Region` | when `S3` | none | |
 | `Storage__S3__ServiceUrl`, `Storage__S3__ForcePathStyle` | no | none, `false` | S3-compatible endpoint (e.g. a self-hosted store); absolute http(s) URL |
 | `Storage__PurgeGraceMinutes` | no | 60 | soft-deleted documents and abandoned uploads older than this are purged |
 | `Storage__PurgeIntervalMinutes` | no | 10 | purge loop period in the Worker |
+| `Storage__TempSweepAgeMinutes` | no | 60 | the Worker deletes `rag-*.tmp` spool files in the temp directory (and `*.tmp` under the Local root) whose last write is older than this (5 to 10080) |
 
 Objects are keyed `kb/{kbId}/{documentId}/{versionId}` (GUIDs only). Both adapters accept only `A-Z a-z 0-9 _ - /` between
 non-empty segments (no dots, backslashes, colons, percent signs, Windows device names, more than 512 chars), so traversal
@@ -106,11 +108,26 @@ is impossible by construction; the local adapter also checks the resolved path s
   S3 adapter is tested against an in-process stub of the S3 API; an optional smoke test (`Category=S3`) runs against a real
   S3-compatible endpoint only when `S3_TEST_SERVICE_URL` (and `S3_TEST_BUCKET`, credentials) are set, otherwise it is
   reported as skipped. It has not been run against real S3 in this phase.
-- **Worker**: registers persistence, storage and `DocumentPurgeService` (a `BackgroundService`) only; no Jwt/Seed options.
+- **Worker**: registers persistence, storage, `DocumentPurgeService` and the indexing pipeline (`IngestionService`, Ollama embeddings, Qdrant); no Jwt/Seed options.
   It needs `Database__ConnectionString` and the same `Storage__*` settings as the API (Compose sets both). Every
   `PurgeIntervalMinutes` (and once at start) it fails Pending/Uploading versions older than the grace period, deletes their
-  objects, then deletes the objects and rows of documents soft-deleted longer than the grace period. It logs counts only.
-  The Worker still has no health endpoint.
+  objects, then deletes the objects and rows of documents soft-deleted longer than the grace period, then sweeps leftover
+  spool files (`SpoolFileSweeper`). It logs counts only. The sweep also runs when the purge fails. Under Compose the API and
+  the Worker have separate `/tmp` tmpfs mounts, so the temp-directory sweep does not see the API's crashed spools (tmpfs is
+  wiped on restart); only the Local-root `*.tmp` sweep on the shared volume is effective there.
+  The Worker has no HTTP endpoint; it touches a heartbeat file (`Ingestion__HeartbeatPath`, default `/tmp/worker-heartbeat`) every 30 s and the Compose health check requires it to be younger than 2 minutes.
+  Indexing: `IngestionService` claims one Uploaded (or retryable Failed) version at a time through `SqlIngestionQueue` (the claim increments `ProcessingAttempts` and is saved BEFORE parsing, so a poison document ends Failed after `MaxAttempts`), runs `IndexDocumentVersionHandler`, retries transient failures with exponential backoff (`RetryBackoffSeconds` x 2^(attempt-1)), and once a minute requeues versions stuck in Processing past the stale timeout. Settings: `Ingestion__BatchSize` (embedding batch, 1-256, default 32), `PollIntervalSeconds`, `MaxAttempts`, `RetryBackoffSeconds`, `HeartbeatPath`; plus `Ai__Ollama__*`, `Qdrant__*`. It pauses (claims nothing, one warning per minute with the code only) while the active index configuration is missing or mismatched.
+  Indexing operations notes (Phase 4):
+  - **Heartbeat scope.** The heartbeat is touched by an independent 30 s timer plus once per loop pass. It proves that the process is running and the thread pool is alive; it does NOT prove that the indexing loop makes progress (a loop wedged on a stuck call keeps the timer ticking). Progress is guarded by the stale sweep instead: a version without proof of life for `ClaimTimeoutMinutes` is failed as `worker_lost` and retried or finished.
+  - **Timeout rule.** `Ingestion__ClaimTimeoutMinutes` x 60 must exceed `ExtractionTimeoutSeconds` + 3 x `Ai__Ollama__TimeoutSeconds` (extraction plus one embedding batch with the client's 3 attempts); the Worker refuses to start otherwise (`IngestionTimingValidator`; defaults 900 s > 660 s).
+  - **Shared Ollama.** Embedding during indexing and chat answers use the same Ollama host and GPU. A large upload can slow answers while it is being indexed, and the reverse; there is only a chat concurrency limit, no priority between the two. Keep large imports for quiet hours on small machines.
+  - **Memory.** Extracted text is not streamed: the whole text (up to `Ingestion__MaxExtractedBytes`, 50 MiB of characters) plus the chunks and their vectors of one document are held in memory, so the worst case for one job is several hundred MiB (hence `mem_limit: 1g`). Jobs run one at a time.
+  - **What is verified where.** Indexing is verified by unit and integration tests with fake embeddings, an in-memory vector store and a fake store contract run against both the in-memory and the Qdrant adapter where Qdrant is available. There is no Ollama in CI, and the container smoke test only proves that the Worker starts and its heartbeat goes healthy; real embedding quality is measured only by the opt-in golden-set evaluation (`RAG_EVAL=1`, see RAG_PIPELINE.md) on a machine with Ollama; the deployed stack was additionally exercised end to end once by hand on 2026-12-29 (upload, Worker indexing with real Ollama, cited answer through the proxy, delete, admin dependency route; see PROJECT_PROGRESS.md).
+  - **Arabic PDF hint.** `arabic_pdf_low_quality` is a hint stored as `WarningCode` on an indexed version: text extracted from the PDF looks like it lost letter dots (visual-order or font-mapped Arabic). It never blocks indexing and must not be turned into a failure.
+  - **Reconcile pass.** After a stale sweep and every `Ingestion__ReconcileIntervalMinutes` (default 10) the Worker repairs leftovers of crashes and outages (`ReconcileVectorsHandler`): vectors of terminally failed versions (including a final `worker_lost`), of versions superseded by a newer indexed version, of deleting versions and of soft-deleted documents are deleted, active vectors of versions waiting for a retry are switched off, and the collection of every Retired index configuration that still exists is deleted again (its delete after retiring may have failed; no time window). The document part only looks at documents with activity or a deletion in the last `Ingestion__OrphanWindowHours` (default 72). It never changes SQL state, never burns an attempt, and an outage just means "again at the next pass". Retrieval does not depend on it for correctness (`RetrievalService` re-validates every hit against SQL; see `docs/SECURITY.md` "Retrieval and answers"); it keeps the index small and the TopK window clean.
+  - **Index rebuild.** If `Ai__Ollama__EmbeddingModel` or `EmbeddingDimensions` differ from the Active index configuration, or the Active collection has vanished from Qdrant while documents are indexed (volume reset), the loop re-embeds every indexed document (from the stored files) into a new collection and switches over after validation (`RebuildIndexHandler`). Until then it claims nothing and answers are refused as an index mismatch (`warning` log with a code once a minute). A source that can never be rebuilt (file gone or unreadable, no text) is flagged `Failed` with its code, audited as `index.rebuild_source_skipped` and skipped so it cannot block the rest; only transient failures (Ollama, Qdrant or the database unavailable) pause the rebuild. Re-embedding needs Ollama and the stored files; progress is kept in the Building configuration, so a restart resumes instead of starting over. Set the dimension that belongs to the model; the old collection is deleted after the switch (a failed delete is retried by the reconcile pass).
+  - **Leftover Building configuration (known limit).** If a rebuild after a LOST collection fails part-way and the original collection then reappears (for example a restored Qdrant volume), the unfinished Building configuration for the same model is still continued, so documents are re-embedded although the original index would have worked again. It costs time, not correctness; deleting the Building row by hand (or waiting for it to finish) resolves it.
+  - **Host registrations.** The API host registers only the API-safe Application handlers (`AddApplication`); the indexing, rebuild, reconcile and purge handlers (`AddIndexing`) are registered by the Worker host only, and `AddAnswering` (retrieval and the answer use case) plus the AI and vector store adapters by the API host when it serves answers. A Development start validates the container (scopes and build): `HostStartupValidationTests` fails if the API registers something it cannot build.
 
 ### Quick start (local run)
 
@@ -136,11 +153,56 @@ is impossible by construction; the local adapter also checks the resolved path s
 
 Teardown: `docker compose --profile dev down -v` (deletes the dev data).
 
+### Qdrant
+
+Qdrant (vector database for the RAG pipeline, REST on port 6333) runs in Compose, never natively. Image
+`qdrant/qdrant:v1.20.4-unprivileged` (pinned; never `latest`; non-root uid 1000, bash present for the healthcheck), index
+digest `sha256:da8c67842e3d12bf4c553f43187e5777a23eaa73a40ed9014a14f6d7198a048c` (recorded 2026-12-20; Testcontainers uses the
+same tag, `QdrantFixture.Image`).
+
+| Profile | Service | Published | Volume | Network |
+|---|---|---|---|---|
+| dev | `qdrant` | `127.0.0.1:6333` (loopback only) | `qdrant-data` at `/qdrant/storage` | default |
+| deploy | `vectordb` | none | `vectordb-data` at `/qdrant/storage` | `backend` (internal) |
+
+```bash
+docker compose up -d qdrant                 # naming the service activates the dev profile
+curl -fsS http://127.0.0.1:6333/readyz      # "all shards are ready"
+docker compose port qdrant 6333             # 127.0.0.1:6333
+docker compose --profile dev down           # keeps qdrant-data; add -v to delete the dev vectors
+```
+
+Both services: `restart: unless-stopped`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit: 512`, healthcheck = bash
+`/dev/tcp` `GET /readyz` expecting 200 (the probe needs no API key). The root filesystem is not read-only (Qdrant also writes
+snapshot and temp files; only the storage volume is mounted). `QDRANT_API_KEY` is optional: when set, the container entrypoint exports it as
+`QDRANT__SERVICE__API_KEY` and requests without the `api-key` header get 401 (verified; `/readyz` stays open); when unset or empty the variable is absent from the container (an empty `QDRANT__SERVICE__API_KEY` makes Qdrant log "api_key is set but empty"; verified no such line); leave it empty on loopback-only dev. It is listed in `SECRET_KEYS` of `scripts/deploy-local.mjs`, so CI masks it and scans logs for it if it is ever set. The adapter rejects collection names outside `^[a-z0-9_-]{1,64}$`, a non-finite score threshold and a limit below 1, and drops any hit whose payload falls outside the search filter. The application reads `Qdrant__BaseUrl` (default `http://localhost:6333`; in the deploy profile
+`http://vectordb:6333`), `Qdrant__ApiKey` and `Qdrant__TimeoutSeconds` (30). The deploy API and Worker do not call Qdrant yet
+(Tasks 6 and 9), so `/health/ready` does not depend on it; `node scripts/deploy-local.mjs up` still waits for `vectordb` to be
+healthy. One collection per embedding model and dimension (cosine); payload indexes on `knowledgeBaseId`, `documentId`,
+`versionId` (uuid) and `isActive` (bool). Vectors are derived data: SQL stays the authority and a reset volume is rebuilt by
+the index rebuild flow (Task 7).
+
 ### Ollama
 
 Ollama runs natively on Windows, outside Compose (unchanged). The API on the host uses
 `http://localhost:11434`. A container that needs host Ollama must use
-`http://host.docker.internal:11434`.
+`http://host.docker.internal:11434`. In the deploy profile both the `api` and the `worker` do (the admin route `GET /api/admin/dependencies` shows whether Ollama and its two models are reachable; `Rag:MaxAnswerTokens` (700) caps one answer, `Rag:MaxContextTokens` (3000 estimated tokens) bounds the prompt context so system rules + question + context + answer fit `NumCtx` 6144).
+
+Models (ADR 0002): `ollama pull bge-m3` (embeddings, 1024 dimensions) and `ollama pull qwen3:8b` (chat); the `ollama pull`
+download is local only. Settings (`Ai__Ollama__*`, defaults in `appsettings.json`): `BaseUrl`, `ChatModel`, `EmbeddingModel`
+(`bge-m3`), `EmbeddingDimensions` (1024), `TimeoutSeconds` (180, per attempt), `MaxConcurrentChats` (2), `QueueWaitSeconds`
+(60), `NumCtx` (6144), `KeepAlive` (30m, sent in every embed and chat request; a duration such as `30m` or `-1m` goes out as a JSON string, a whole number of seconds such as `-1` as a JSON number, because Ollama answers 400 for a number sent as a string), `QueryTimeoutSeconds` (30) and `QueryMaxRetries` (1) for query embeddings, `EmbeddingBatchSize` (16), `QueryPrefix`/`DocumentPrefix` (empty; `nomic-embed-text` needs
+`search_query: ` / `search_document: `). The adapters retry connection errors and 5xx (and embedding timeouts, not chat timeouts) three times (200 ms x 2^n),
+never log or return request or response text, and `OllamaHealthCheck` (tag `dependencies`, not `ready`) reports a missing
+host or model without affecting `/health/ready`.
+
+**Warning (8 GB GPUs): keep `Ai__Ollama__NumCtx` at 6144 or below.** Measured on an RTX 5050 Laptop 8 GB (same `num_ctx` on every
+call, order embed, chat, embed, chat, embed): with `num_ctx` 4096 and 6144 both `bge-m3` (0.66 GB) and `qwen3:8b`
+(5.58 / 5.88 GB) stay resident and warm calls take 0.04-0.10 s; with 8192 they evict each other on every call (11-15 s each).
+Cold first calls: embed about 5 s, chat about 15-17 s. A higher value is not rejected, but a warning is logged when the Ollama options are first resolved (by the first embedding or chat call or health check; hosts do not resolve them eagerly at startup yet, a later task may). Every chat call sends the same `num_ctx` and `keep_alive` (a different value reloads the model). Raw table:
+ADR 0002. Tests that need
+Ollama (`OllamaLiveTests`) are skipped with a visible reason when Ollama or a model is missing (CI has none); point them at
+another host with `Ai__Ollama__BaseUrl`.
 
 ## CI (GitHub Actions)
 
@@ -227,7 +289,7 @@ The web image (nginx) proxies `/api/` and `/health/live|ready` to the API and se
 never appended), `X-Real-IP` and `X-Forwarded-Proto`. The API ignores these unless `ForwardedHeaders__Enabled=true` with
 `ForwardedHeaders__KnownNetworks__N` / `__KnownProxies__N` naming the proxy; the Compose deploy profile uses the Docker
 private ranges `172.16.0.0/12`, `10.0.0.0/8`, `192.168.0.0/16`. Without it every client shares one per-IP rate-limit
-bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11).
+bucket. nginx re-resolves `API_UPSTREAM` every 10 s via the Docker resolver (`NGINX_RESOLVER`, default 127.0.0.11). The `/api/` location waits up to 330 s (`proxy_read_timeout`/`proxy_send_timeout`) because one answer can legitimately take chat slot wait 60 s + query embedding up to 2 x 30 s + chat 180 s = 300 s at the API; a shorter proxy timeout would turn a slow answer into an nginx 504 that is not an API problem response (`scripts/nginx-config.test.mjs` pins the relation).
 
 ## Deployment (Docker Compose, single machine)
 
@@ -244,7 +306,7 @@ supported version) for the helper. From the repository root (PowerShell, cmd or 
 ```bash
 node scripts/deploy-local.mjs up          # creates .env if needed, builds, starts, waits until ready, prints the URL
 node scripts/deploy-local.mjs status      # containers + health
-node scripts/deploy-local.mjs logs api    # last 200 lines (db, migrate, api, worker, web; all without a name)
+node scripts/deploy-local.mjs logs api    # last 200 lines (db, migrate, api, worker, web, vectordb; all without a name)
 node scripts/deploy-local.mjs smoke       # deployed smoke test (Playwright, needs `npm ci` in the frontend once)
 node scripts/deploy-local.mjs down        # stop + remove containers, KEEP data
 node scripts/deploy-local.mjs reset --yes # stop + DELETE the deploy data (database, documents)
@@ -309,11 +371,12 @@ with its validation message (`docker compose --profile deploy logs api`), and th
 |---|---|---|---|---|---|
 | `db` | `mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04` | backend | none | `sqlcmd SELECT 1` | unless-stopped |
 | `migrate` | `enterprise-rag-migrate:local` (EF bundle) | backend | none | - (one-shot, must exit 0) | no |
-| `api` | `enterprise-rag-api:local` | backend, frontend | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
-| `worker` | `enterprise-rag-worker:local` | backend | none | none (see below) | unless-stopped |
+| `api` | `enterprise-rag-api:local` | backend, frontend, egress | none | bash `/dev/tcp` `GET /health/ready` = 200 | unless-stopped |
+| `worker` | `enterprise-rag-worker:local` | backend, egress | none | heartbeat file younger than 2 min | unless-stopped |
 | `web` | `enterprise-rag-web:local` (nginx-unprivileged) | frontend | `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}->8080` | busybox `wget` `/health/ready` through nginx | unless-stopped |
+| `vectordb` | `qdrant/qdrant:v1.20.4-unprivileged` | backend | none | bash `/dev/tcp` `GET /readyz` = 200 | unless-stopped |
 
-Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` and `worker` -> `api` healthy ->
+Start order (`depends_on`): `db` healthy -> `migrate` completed successfully -> `api` (also after `vectordb` has STARTED, not healthy: the API must become ready even when Qdrant is slow or down) and `worker` (after `vectordb` healthy) -> `api` healthy ->
 `web`. A failed migration stops the start (`compose up` fails, the helper points to `logs migrate`). Migrations are
 idempotent (second run: "No migrations were applied. The database is already up to date.").
 
@@ -323,14 +386,13 @@ Health checks:
   period 90 s with 3 s probes during it, 4 retries.
 - `web`: `wget` from busybox against `http://127.0.0.1:8080/health/ready` exercises nginx, the proxy, the API and the
   database in one probe (the user-facing health).
-- `worker`: none yet. It has no endpoint and no job loop; its only process is PID 1, so a probe could only restate
-  "the container runs" (if the process dies the container exits and the restart policy restarts it). A heartbeat-based
-  check arrives with the document-processing loop.
+- `worker`: `find /tmp/worker-heartbeat -mmin -2` (a 30 s timer and every loop pass touch the file: this proves process and thread-pool liveness only, not that the loop makes progress; the stale sweep guards progress). Previously none: no endpoint, so a probe could only restate
+  "the container runs"; the restart policy handles a dead process.
 - `db`: `sqlcmd SELECT 1` (as in dev).
 
 Networks: `backend` is `internal: true` (no route to the outside world; verified: the worker gets "Network is
 unreachable" for an internet address, the web container cannot resolve `db`); `frontend` connects only `web` and
-`api`. A worker that later needs host Ollama gets an egress network then.
+`api`. The `egress` network (not internal) is attached to the worker and the api only (nothing else), so they can reach host Ollama via `host.docker.internal` (`extra_hosts: host-gateway`): the worker to embed documents, the api to embed questions and call the chat model. **Trade-off:** Docker cannot restrict a non-internal network to one destination, so these two containers can reach the whole outside world, and `host.docker.internal` reaches every port the host listens on (see SECURITY.md). Not done, future hardening: a host firewall rule on the bridge that allows only the Ollama port, or an Ollama-only forward proxy on an internal network. Qdrant is reached over `backend` (`http://vectordb:6333`, `Qdrant__BaseUrl` is fixed in the file; `Qdrant__ApiKey` comes from `.env`). The api and the worker take the SAME `OLLAMA_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` from `.env`; `CHAT_MODEL` (default `qwen3:8b`) is read by the api only. Neither Ollama nor Qdrant is contacted at startup and neither is part of `/health/ready`, which is why the container smoke test passes without Ollama (the admin-only `GET /api/admin/dependencies` reports them separately).
 
 Volumes: `db-data` (deploy database, `/var/opt/mssql`) and `documents-data` (mounted read-write at
 `/var/lib/enterprise-rag/documents` in `api` and `worker`, for document storage). The API and Worker images create
@@ -347,7 +409,7 @@ the separate `sqlserver-data` volume. `down` keeps volumes; `reset --yes` / `dow
 | tmpfs | - | `/tmp` | `/tmp` | `/tmp` | `/tmp`, `/var/cache/nginx` and `/etc/nginx/conf.d` (`uid=101,gid=101`) |
 | `cap_drop: [ALL]` | yes, + `NET_BIND_SERVICE` (see below) | yes | yes | yes | yes |
 | `no-new-privileges` | yes | yes | yes | yes | yes |
-| `pids_limit` / memory | - / - | 256 / 512m | 512 / 1g | 256 / 512m | 128 / 256m |
+| `pids_limit` / memory | - / - | 256 / 512m | 512 / 1g | 256 / 1g (a 50 MiB PDF peaks near 100 MiB plus parser overhead) | 128 / 256m |
 | Host port | none | none | none | none | loopback 8080 only |
 
 `/opt/mssql/bin/sqlservr` carries the file capability `cap_net_bind_service=ep`; with an empty bounding set the kernel
@@ -369,8 +431,8 @@ equals root on the host anyway.
   `reset --yes` deletes the volume irrevocably.
 - **Scaling / HA**: one replica per service, one machine; no orchestrator, no shared storage beyond the local volume.
 - Data-protection keys of ASP.NET Core are ephemeral (in-memory) - harmless today (no protected payloads persist).
-- Ollama/Qdrant are not part of the stack yet (AI phases; Ollama will be reached on the host via
-  `host.docker.internal`).
+- Ollama is not part of the stack (it runs on the host and is reached via `host.docker.internal`; `ollama pull bge-m3 qwen3:8b` first).
+  The Worker (indexing) and the API (questions) call Qdrant and, via the egress network, host Ollama. Without Ollama: documents stay `Uploaded` (the Worker retries), questions get a 503 `embedding_unavailable`, the rest of the application works.
 
 ### Smoke test
 

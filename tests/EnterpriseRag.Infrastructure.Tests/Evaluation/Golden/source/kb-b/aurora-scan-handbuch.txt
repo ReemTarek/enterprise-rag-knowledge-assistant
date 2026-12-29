@@ -1,0 +1,11 @@
+# Aurora Scan 200 Kurzanleitung
+
+Der Aurora Scan 200 ist ein erfundener Handscanner für Strichcodes. Diese Anleitung ist ein ausgedachtes Beispiel für Softwaretests.
+
+# Koppeln
+
+Zum Koppeln mit dem Lagerverwaltungssystem hält man die seitliche Taste fünf Sekunden gedrückt, bis die blaue Leuchte blinkt. Danach wählt man den Scanner in der Geräteliste aus.
+
+# Firmware
+
+Die Firmware wird über die Ladestation aktualisiert. Ein Update dauert etwa 10 Minuten; währenddessen darf der Scanner nicht entnommen werden.

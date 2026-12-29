@@ -1,0 +1,27 @@
+# IT Security Policy of Lumen Freight
+
+Lumen Freight is a fictional logistics company. This policy is an invented example for software testing.
+
+# Passwords and sign-in
+
+Passwords must have at least 14 characters. Passwords are never shared and never written down. Multi-factor authentication is mandatory for email, the VPN and the HR portal. The company password manager is the only approved place to store passwords.
+
+# Devices
+
+Every laptop is protected with full-disk encryption. USB storage devices are blocked by default; an exception needs the approval of the security team. A lost or stolen device must be reported within 1 hour to the security hotline, extension 4400, even outside working hours.
+
+# Guest network
+
+Visitors use the separate guest Wi-Fi called LumenGuest. Its password changes every week and is handed out at the reception. The guest network has no access to internal systems.
+---page---
+# Updates and patches
+
+Critical security updates must be installed within 7 days after release. All other updates are installed within 30 days. Employees restart their laptop at least once a week so that updates can complete.
+
+# Backups
+
+Servers are backed up every night. Backups are kept for 35 days. A restore test is performed every quarter by the infrastructure team.
+
+# Incident classes
+
+Security incidents are classified as P1, P2 or P3. For a P1 incident (data breach or ransomware) the security team responds within 15 minutes. A P2 incident is answered within 4 hours and a P3 incident within 2 working days.

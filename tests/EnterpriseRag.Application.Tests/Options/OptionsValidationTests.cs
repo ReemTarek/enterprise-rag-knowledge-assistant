@@ -28,7 +28,7 @@ public class OptionsValidationTests
     private static Dictionary<string, string?> Valid() => new()
     {
         ["Database:ConnectionString"] = "Host=localhost;Database=rag",
-        ["Ai:Ollama:EmbeddingDimensions"] = "768",
+        ["Ai:Ollama:EmbeddingDimensions"] = "1024",
         ["Rag:ChunkSize"] = "700",
         ["Rag:ChunkOverlap"] = "100",
         ["Rag:TopK"] = "5",
@@ -38,7 +38,7 @@ public class OptionsValidationTests
     public void ValidConfiguration_Resolves()
     {
         using var sp = Build(Valid());
-        Assert.Equal(768, sp.GetRequiredService<IOptions<OllamaOptions>>().Value.EmbeddingDimensions);
+        Assert.Equal(1024, sp.GetRequiredService<IOptions<OllamaOptions>>().Value.EmbeddingDimensions);
         Assert.NotNull(sp.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString);
         Assert.Equal(5, sp.GetRequiredService<IOptions<RagOptions>>().Value.TopK);
     }
@@ -100,6 +100,98 @@ public class OptionsValidationTests
         Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RagOptions>>().Value);
     }
 
+    [Theory]
+    [InlineData("Rag:ScoreThreshold", "-0.1")]
+    [InlineData("Rag:ScoreThreshold", "1.5")]
+    [InlineData("Rag:MaxQuestionChars", "0")]
+    [InlineData("Rag:MaxContextTokens", "0")]
+    [InlineData("Rag:OverfetchMultiplier", "0")]
+    [InlineData("Rag:MaxCandidates", "0")]
+    public void RetrievalOptions_OutOfRange_FailValidation(string key, string value)
+    {
+        var v = Valid();
+        v[key] = value;
+        using var sp = Build(v);
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RagOptions>>().Value);
+    }
+
+    [Fact]
+    public void RetrievalOptions_Defaults_AreTheDocumentedOnes()
+    {
+        using var sp = Build(Valid());
+        var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
+        Assert.Equal((0.45f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("soon")]
+    [InlineData("30 minutes")]
+    [InlineData("-")]
+    [InlineData("1.5")]
+    [InlineData("m")]
+    public void InvalidKeepAlive_FailsValidation(string keepAlive)
+    {
+        var v = Valid();
+        v["Ai:Ollama:KeepAlive"] = keepAlive;
+        using var sp = Build(v);
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<OllamaOptions>>().Value);
+    }
+
+    [Theory]
+    [InlineData("30m")]
+    [InlineData("1h30m")]
+    [InlineData("300s")]
+    [InlineData("-1")]
+    [InlineData("-1m")]
+    [InlineData("3600")]
+    [InlineData("0")]
+    public void ValidKeepAlive_Resolves(string keepAlive)
+    {
+        var v = Valid();
+        v["Ai:Ollama:KeepAlive"] = keepAlive;
+        using var sp = Build(v);
+        Assert.Equal(keepAlive, sp.GetRequiredService<IOptions<OllamaOptions>>().Value.KeepAlive);
+    }
+
+    [Fact]
+    public void NumCtxAboveEvictionThreshold_IsAllowed_ButFlagged()
+    {
+        var v = Valid();
+        v["Ai:Ollama:NumCtx"] = "8192";
+        using var sp = Build(v);
+        var o = sp.GetRequiredService<IOptions<OllamaOptions>>().Value;
+        Assert.Equal(8192, o.NumCtx);
+        Assert.True(o.NumCtxMayEvictModelsOnSmallGpu);
+        Assert.False(new OllamaOptions().NumCtxMayEvictModelsOnSmallGpu);
+    }
+
+    [Fact]
+    public async Task InvalidOptions_FailHostStartup_BecauseOfValidateOnStart()
+    {
+        var values = Valid();
+        values["Rag:TopK"] = "0";
+        using var host = new HostBuilder()
+            .ConfigureAppConfiguration(c => c.AddInMemoryCollection(values))
+            .ConfigureServices((ctx, services) => services.AddValidatedOptions<RagOptions>(ctx.Configuration, "Rag"))
+            .Build();
+
+        // Nothing resolves RagOptions here: only ValidateOnStart can make StartAsync fail.
+        await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+    }
+
+    [Fact]
+    public async Task ValidOptions_HostStarts()
+    {
+        using var host = new HostBuilder()
+            .ConfigureAppConfiguration(c => c.AddInMemoryCollection(Valid()))
+            .ConfigureServices((ctx, services) => services.AddValidatedOptions<RagOptions>(ctx.Configuration, "Rag"))
+            .Build();
+
+        await host.StartAsync();
+        await host.StopAsync();
+    }
+
     [Fact]
     public void Defaults_MatchSpec()
     {
@@ -109,7 +201,16 @@ public class OptionsValidationTests
         var o = new OllamaOptions();
         Assert.Equal("http://localhost:11434", o.BaseUrl);
         Assert.Equal("qwen3:8b", o.ChatModel);
-        Assert.Equal("nomic-embed-text", o.EmbeddingModel);
+        Assert.Equal("bge-m3", o.EmbeddingModel);
+        Assert.Equal(2, o.MaxConcurrentChats);
+        Assert.Equal(60, o.QueueWaitSeconds);
+        Assert.Equal(6144, o.NumCtx);
+        Assert.Equal("30m", o.KeepAlive);
+        Assert.Equal(30, o.QueryTimeoutSeconds);
+        Assert.Equal(1, o.QueryMaxRetries);
+        Assert.Equal(16, o.EmbeddingBatchSize);
+        Assert.Equal(string.Empty, o.QueryPrefix);
+        Assert.Equal(string.Empty, o.DocumentPrefix);
         Assert.Equal(180, o.TimeoutSeconds);
         Assert.Equal(0, o.EmbeddingDimensions);
         var r = new RagOptions();
@@ -126,6 +227,27 @@ public class OptionsValidationTests
         builder.Services.AddValidatedOptions<RagOptions>(builder.Configuration, "Rag");
         using var host = builder.Build();
         await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+    }
+
+    [Fact]
+    public void Rag_AnswerAndContextBudgets_HaveDefaultsThatFitTheModelContext()
+    {
+        using var sp = Build(Valid());
+        var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
+        Assert.Equal(700, rag.MaxAnswerTokens);
+        Assert.Equal(3000, rag.MaxContextTokens);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("15")]
+    [InlineData("100000")]
+    public void Rag_MaxAnswerTokens_OutOfRange_FailsValidation(string value)
+    {
+        var v = Valid();
+        v["Rag:MaxAnswerTokens"] = value;
+        using var sp = Build(v);
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RagOptions>>().Value);
     }
 }
 
@@ -218,15 +340,15 @@ public class AiOptionsNestedValidationTests
     [Fact]
     public void AiOptions_FtpOllamaBaseUrl_FailsValidation()
     {
-        using var sp = Build("ftp://x", "768");
+        using var sp = Build("ftp://x", "1024");
         Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<AiOptions>>().Value);
     }
 
     [Fact]
     public void AiOptions_ValidNested_Resolves()
     {
-        using var sp = Build(null, "768");
-        Assert.Equal(768, sp.GetRequiredService<IOptions<AiOptions>>().Value.Ollama.EmbeddingDimensions);
+        using var sp = Build(null, "1024");
+        Assert.Equal(1024, sp.GetRequiredService<IOptions<AiOptions>>().Value.Ollama.EmbeddingDimensions);
     }
 }
 
@@ -270,9 +392,51 @@ public class RateLimitOptionsTests
     [InlineData("RateLimit:RefreshPermitsPerMinute", "-5")]
     [InlineData("RateLimit:UploadPermitsPerMinute", "0")]
     [InlineData("RateLimit:UploadPermitsPerMinute", "100001")]
+    [InlineData("RateLimit:AnswerPermitsPerMinute", "0")]
+    [InlineData("RateLimit:WindowSeconds", "0")]
+    [InlineData("RateLimit:WindowSeconds", "-1")]
+    [InlineData("RateLimit:WindowSeconds", "3601")]
     public void RateLimitOptions_OutOfRange_FailsValidation(string key, string value)
     {
         using var sp = Build(new() { [key] = value });
         Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<RateLimitOptions>>().Value);
+    }
+}
+
+public class QdrantOptionsTests
+{
+    private static ServiceProvider Build(Dictionary<string, string?> values)
+    {
+        IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var services = new ServiceCollection();
+        services.AddValidatedOptions<QdrantOptions>(config, QdrantOptions.SectionName);
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public void Defaults_AreLocalhostNoKeyThirtySeconds()
+    {
+        using var sp = Build([]);
+        var o = sp.GetRequiredService<IOptions<QdrantOptions>>().Value;
+        Assert.Equal("http://localhost:6333", o.BaseUrl);
+        Assert.Null(o.ApiKey);
+        Assert.Equal(30, o.TimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData("ftp://qdrant:6333")]
+    [InlineData("qdrant:6333")]
+    [InlineData("")]
+    public void InvalidBaseUrl_FailsValidation(string url)
+    {
+        using var sp = Build(new() { ["Qdrant:BaseUrl"] = url });
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<QdrantOptions>>().Value);
+    }
+
+    [Fact]
+    public void ZeroTimeout_FailsValidation()
+    {
+        using var sp = Build(new() { ["Qdrant:TimeoutSeconds"] = "0" });
+        Assert.Throws<OptionsValidationException>(() => sp.GetRequiredService<IOptions<QdrantOptions>>().Value);
     }
 }

@@ -24,6 +24,8 @@ describe('ApiError / problem types', () => {
       'https://enterprise-rag.local/problems/file-rejected',
       'https://enterprise-rag.local/problems/payload-too-large',
       'https://enterprise-rag.local/problems/unsupported-media-type',
+      'https://enterprise-rag.local/problems/service-unavailable',
+      'https://enterprise-rag.local/problems/index-mismatch',
     ];
     expect(Object.values(PROBLEM_TYPES).sort()).toEqual([...serverUris].sort());
     expect(PROBLEM_TYPES.passwordChangeRequired).toBe(
@@ -38,6 +40,7 @@ describe('ApiError / problem types', () => {
     expect(problemTypeForStatus(413)).toBe(PROBLEM_TYPES.payloadTooLarge);
     expect(problemTypeForStatus(415)).toBe(PROBLEM_TYPES.unsupportedMediaType);
     expect(problemTypeForStatus(422)).toBe(PROBLEM_TYPES.fileRejected);
+    expect(problemTypeForStatus(503)).toBe(PROBLEM_TYPES.serviceUnavailable);
     expect(problemTypeForStatus(499)).toBe('https://enterprise-rag.local/problems/http-499');
   });
 

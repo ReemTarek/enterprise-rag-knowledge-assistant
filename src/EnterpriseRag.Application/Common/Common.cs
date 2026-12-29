@@ -89,6 +89,10 @@ public static class AuditActions
     public const string DocumentRenamed = "document.renamed";
     public const string DocumentDeleted = "document.deleted";
     public const string DocumentPurged = "document.purged";
+    public const string DocumentIndexed = "document.indexed";
+    public const string DocumentIndexFailed = "document.index_failed";
+    public const string QuestionAsked = "rag.question.asked";
+    public const string AnswerProduced = "rag.answer.produced";
 }
 
 public static class AuditTargets

@@ -36,8 +36,10 @@ server {
         proxy_pass_header Set-Cookie;
         proxy_request_buffering off;
         proxy_buffering off;
-        proxy_read_timeout 120s;
-        proxy_send_timeout 120s;
+        # Must exceed the API worst case for one answer (chat slot wait 60 s + query embedding 2 x 30 s + chat 180 s = 300 s) so a slow
+        # answer ends with the API problem response, never an nginx 504 (scripts/nginx-config.test.mjs pins this).
+        proxy_read_timeout 330s;
+        proxy_send_timeout 330s;
         include /etc/nginx/snippets/security-headers.conf;
     }
 

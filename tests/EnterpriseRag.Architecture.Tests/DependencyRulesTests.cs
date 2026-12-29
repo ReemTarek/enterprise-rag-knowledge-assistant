@@ -24,6 +24,7 @@ public class DependencyRulesTests
         "Amazon",
         "Qdrant",
         "OllamaSharp",
+        "UglyToad",
         "MediatR",
         "Microsoft.Data.SqlClient",
     };
@@ -81,7 +82,7 @@ public class DependencyRulesTests
     private static readonly string[] ExpectedControllers =
     [
         "AuthController", "MeController", "AdminUsersController", "UserDirectoryController",
-        "KnowledgeBasesController", "KnowledgeBaseMembersController",
+        "KnowledgeBasesController", "KnowledgeBaseMembersController", "DocumentsController", "AnswersController",
     ];
 
     // An empty selection would make every controller rule pass vacuously, so the known controllers must be found.

@@ -4,10 +4,7 @@ A self-hosted knowledge platform for organizations, built as a modular monolith 
 The long-term goal is a retrieval-augmented-generation assistant that answers questions from an organization's own
 documents with source citations, using local models (Ollama) so that no data leaves the machine.
 
-**Today the application is the secure foundation, not yet the assistant.** You can sign in, manage users (admins) and
-create and share knowledge bases with role-based access, in English, German and Arabic (right-to-left). There is **no
-document upload, no search, no chat and no AI yet**: those are planned phases (see the status table). Ollama is not
-needed to run anything that exists today.
+**Today the backend is a working assistant, but there is no chat screen yet.** You can sign in, manage users (admins), create and share knowledge bases with role-based access, upload documents (PDF, DOCX, TXT) and let the Worker index them, in English, German and Arabic (right-to-left). Questions are asked through the API (`POST /api/knowledge-bases/{id}/answer`, see "Manual testing"); the Angular chat UI is planned for Phase 5. Answers need a local Ollama with `bge-m3` and `qwen3:8b`; everything else runs without it, but indexing and answering do not.
 
 ## Status
 
@@ -18,7 +15,8 @@ needed to run anything that exists today.
 | 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done, merged to `main` |
 | Containerization | Docker images and a one-command local deployment, CI smoke test, this documentation | Done on `feature/containerization` |
 | 3 | Documents: upload, storage, versions, lifecycle | In progress on `phase-3-documents` (fonts/CSP work done; not merged) |
-| 4+ | Ingestion and embeddings, retrieval, chat with citations, evaluation, production hardening | Planned |
+| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), golden-set evaluation, access matrix on real SQL and Qdrant | Implemented on `phase-4-rag` (evaluation measured on a 44-question smoke set; not merged) |
+| 5+ | Chat UI, production hardening | Planned |
 
 Details, commit lists and known issues: [docs/PROJECT_PROGRESS.md](docs/PROJECT_PROGRESS.md) and
 [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md).
@@ -56,7 +54,7 @@ docs/                           architecture, API, database, security, infrastru
 | Docker | Docker Desktop 4.x+ (Windows/macOS) or Docker Engine with the Compose v2 plugin (Linux); the stack was verified with Docker 29.9 | deployment, dev SQL Server, integration tests (Testcontainers) |
 | Node.js | `^22.22.3`, `^24.15.0` or `>=26` (CI uses 24; 26.13 verified locally) | the deployment helper (`node scripts/deploy-local.mjs`, any current Node works for it), the frontend, E2E |
 | .NET SDK | 11.0.100 or newer 11.0.x feature band (`global.json`, `rollForward: latestFeature`); install the latest patch, because the build treats NuGet vulnerability advisories as errors | backend development and tests (not needed to *run* the deployment: images are built in Docker) |
-| Ollama | not needed yet | future AI phases |
+| Ollama | recent; `ollama pull bge-m3` and `ollama pull qwen3:8b` | indexing documents and answering questions (runs on the host, not in Compose); everything else works without it |
 
 Commands below are written so they work in PowerShell, cmd and bash unless a variant is shown. Docker must be
 **running** before any Docker command (Docker Desktop: wait for "Engine running").
@@ -225,6 +223,29 @@ curl -s -X POST http://127.0.0.1:5180/api/auth/password -H "Authorization: Beare
 curl -s http://127.0.0.1:5180/api/me -H "Authorization: Bearer <accessToken>"
 ```
 
+### Asking a question (API only: there is no UI for it yet)
+
+Answers come from documents that the Worker has finished indexing, so Ollama must be running on the host with both models pulled
+(`ollama pull bge-m3` and `ollama pull qwen3:8b`) and a document must be `Indexed` (check its `status` in
+`GET /api/knowledge-bases/{id}/documents`). Without Ollama everything else keeps working: documents stay `Uploaded` and a question gets a
+503 problem (`code: embedding_unavailable`). An admin can call `GET /api/admin/dependencies` to see whether Ollama (with both models) and Qdrant are reachable (the deployed proxy forwards only `/api/`, `/health/live` and `/health/ready`; the anonymous `/health/dependencies` was removed).
+
+```bash
+# <token> is the accessToken of a user who is a member of the knowledge base (Viewer is enough); <kb> is its id.
+curl -s -X POST http://127.0.0.1:5180/api/knowledge-bases/<kb>/answer \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"question":"How many vacation days do employees have?"}'
+# {"answer":"... [1].","language":"en","insufficientInformation":false,
+#  "citations":[{"marker":1,"documentId":"...","documentTitle":"Leave policy","versionId":"...","versionNumber":1,
+#                "pageStart":null,"pageEnd":null,"heading":null,"chunkId":"...","score":0.7}]}
+# Through the Compose deployment use http://127.0.0.1:8080 (the web proxy) instead of :5180 for every /api/ call, including this one.
+curl -s http://127.0.0.1:5180/api/admin/dependencies -H "Authorization: Bearer <adminToken>"
+# {"status":"Healthy","totalDurationMs":12,"checks":[{"name":"ollama","status":"Healthy","code":"ok"},{"name":"qdrant","status":"Healthy","code":"ok"}]}
+```
+
+Limits, stated plainly: at most 10 questions per user per minute (429 with `Retry-After`), questions up to 2000 characters, an answer is
+capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. Quality was measured once, on a 44-question synthetic smoke set (hit@5 0.97 with `bge-m3`, on single-chunk documents (each of the 12 documents is one chunk at 700/100; the 150/25 stress run is the more telling one); the model's reply carried a valid citation marker in 34 of 35 replies, two of those being cited non-answers: Arabic unanswerable questions that got a "no information" reply with a `[1]`): see [docs/evaluation/2026-12-phase4-results.md](docs/evaluation/2026-12-phase4-results.md). It is not a benchmark of your documents.
+
 Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Development).
 
 ## Automated tests
@@ -238,6 +259,8 @@ Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Deve
 | Frontend build | `npm run build` then `npm run check:build-csp` | production build; fails if the output needs inline scripts or third-party origins | Node | under 10 s (warm cache) |
 | End-to-end (Playwright) | in `frontend/enterprise-rag-web`: shell 1 `npm run e2e:stack`, shell 2 `npm run e2e` | real browser against SQL Server + API + Angular dev server: auth, session, KBs, members, documents (upload, download, versions, rejections, roles, drag and drop, RTL, axe), admin, i18n/RTL, accessibility, CSP; 89 tests in 3 projects | Docker, .NET, `npm ci`, once `npx playwright install chromium` | about 2 min plus stack start |
 | Deployed smoke | `node scripts/deploy-local.mjs up` then `node scripts/deploy-local.mjs smoke` | the containerized stack through nginx with production settings and strict CSP | Docker, Node, `npm ci` in the frontend, Chromium | about 6 s plus `up` |
+| Nginx proxy config | in `frontend/enterprise-rag-web`: `npm run test:nginx` (also part of `npm run lint`) | the `/api/` proxy timeout exceeds the API worst case (queue + embedding + chat) | Node | seconds |
+| RAG evaluation (opt-in) | `RAG_EVAL=1 dotnet test tests/EnterpriseRag.Infrastructure.Tests -c Release --filter "Category=Evaluation"` | golden set of 44 questions through the real pipeline (real SQL Server, Qdrant, Ollama); skipped without `RAG_EVAL=1` or Ollama; never run in CI | Docker, Ollama with `bge-m3`, `nomic-embed-text`, `qwen3:8b` | several minutes |
 
 Useful variants:
 
@@ -259,7 +282,7 @@ smoke test changes the seeded admin password once per stack lifetime and is docu
 
 | Job | What it does |
 |---|---|
-| `build-test` | `dotnet restore`, `dotnet build -c Release`, `dotnet test -c Release` (all backend suites, Testcontainers) |
+| `build-test` | `dotnet restore`, `dotnet build -c Release`, `dotnet test -c Release` (all backend suites, Testcontainers, `-m:1`: one test project at a time; SQL Server and Qdrant images pre-pulled) |
 | `frontend` | `npm ci`, `npm run lint`, `npm run test:ci`, `npm run build`, `npm run check:build-csp` (Node 24) |
 | `e2e` | SQL Server service container, migrations, API in Release, Playwright suite; needs `build-test` and `frontend` |
 | `container-smoke` | generates `.env`, builds the images, starts the Compose stack, runs the deployed smoke test, checks that no secret appears in the container logs, then resets; needs `build-test` and `frontend` |
@@ -284,7 +307,7 @@ The API reads configuration from `appsettings.json`, environment variables (`Sec
 | `RateLimit__LoginPermitsPerMinute`, `RateLimit__RefreshPermitsPerMinute` | no | 10, 30 | per client IP; keep the defaults outside tests |
 | `ForwardedHeaders__Enabled`, `ForwardedHeaders__KnownNetworks__N` | no | disabled | trust `X-Forwarded-For` from the listed proxy networks; Compose enables it for nginx |
 | `ASPNETCORE_ENVIRONMENT`, `ASPNETCORE_URLS` | no | Production | Swagger only in Development |
-| `Ai__*`, `Rag__*` | no | in `appsettings.json` | placeholders for later phases (Ollama URL and models, chunking); not used yet |
+| `Ai__Ollama__*`, `Rag__*` | no | in `appsettings.json` | Ollama URL, models, timeouts, queue; chunking, `Rag__ScoreThreshold` (0.45; 0.50 evaluated as a stricter option, re-tune per corpus), context budget. Reference: [AI_PROVIDER.md](docs/AI_PROVIDER.md), [RAG_PIPELINE.md](docs/RAG_PIPELINE.md) |
 
 Compose variables (`.env`, template [`.env.example`](.env.example)):
 
@@ -393,8 +416,8 @@ Conventions used so far in this repository (not formal rules; the maintainer may
 [Architecture](docs/ARCHITECTURE.md) | [Domain model](docs/DOMAIN_MODEL.md) | [Database](docs/DATABASE_DESIGN.md) |
 [API](docs/API_DESIGN.md) | [Security](docs/SECURITY.md) | [Infrastructure and deployment](docs/INFRASTRUCTURE.md) |
 [Frontend and E2E](docs/FRONTEND.md) | [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) | [Progress](docs/PROJECT_PROGRESS.md) |
-[ADRs](docs/ARCHITECTURE_DECISIONS/)
+[RAG pipeline](docs/RAG_PIPELINE.md) | [AI provider](docs/AI_PROVIDER.md) | [Evaluation results](docs/evaluation/2026-12-phase4-results.md) | [ADRs](docs/ARCHITECTURE_DECISIONS/) | [Third-party notices](docs/THIRD_PARTY.md)
 
 ## License
 
-There is no license file yet; ask the author before reusing the code.
+There is no license file yet; ask the author before reusing the code. Third-party components and their licences: [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).

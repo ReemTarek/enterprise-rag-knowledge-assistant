@@ -1,10 +1,10 @@
 # Enterprise RAG - Docker Compose. Two profiles share this file and NEVER share containers, networks or volumes:
 #
-#   dev     SQL Server only, published on 127.0.0.1:1433 for the API/E2E running on the host.
-#           `docker compose up -d sqlserver` (naming the service activates its profile; unchanged command).
+#   dev     SQL Server (127.0.0.1:1433) and Qdrant (127.0.0.1:6333) for the API/E2E running on the host.
+#           `docker compose up -d sqlserver` / `docker compose up -d qdrant` (naming a service activates its profile).
 #           Stop/reset: `docker compose --profile dev down` / `docker compose --profile dev down -v` (dev data only).
 #   deploy  The whole application on one machine: db (SQL Server, unpublished) -> migrate (one-shot) -> api + worker
-#           -> web (nginx: Angular app + same-origin proxy for /api and /health). Only `web` publishes a port.
+#           -> web (nginx: Angular app + same-origin proxy for /api and /health) and vectordb (Qdrant, unpublished). Only `web` publishes a port.
 #           `node scripts/deploy-local.mjs up` (creates .env, builds, waits for health) or
 #           `docker compose --profile deploy up -d --build`. Reset: `docker compose --profile deploy down -v` (deploy data only).
 #
@@ -25,6 +25,37 @@ x-sqlserver: &sqlserver
     retries: 10
     start_period: 20s
   restart: unless-stopped
+
+# Qdrant vector database: pinned tag (never latest; digest in docs/INFRASTRUCTURE.md), non-root (uid 1000) image, bash present
+# for the /dev/tcp healthcheck (GET /readyz is exempt from the optional API key). QDRANT_API_KEY is optional. Qdrant logs
+# "api_key is set but empty" when QDRANT__SERVICE__API_KEY exists with an empty value, so the container never gets that
+# variable from Compose: the entrypoint exports it only when QDRANT_API_KEY (ignored by Qdrant itself) is non-empty.
+x-qdrant: &qdrant
+  image: qdrant/qdrant:v1.20.4-unprivileged
+  environment:
+    QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  entrypoint:
+    - bash
+    - -c
+    - 'if [ -n "$$QDRANT_API_KEY" ]; then export QDRANT__SERVICE__API_KEY="$$QDRANT_API_KEY"; fi; exec ./entrypoint.sh'
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - >-
+        exec 3<>/dev/tcp/127.0.0.1/6333 &&
+        printf 'GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+        read -r -t 5 status <&3 && [[ $$status == *' 200 '* ]]
+    interval: 10s
+    timeout: 6s
+    retries: 6
+    start_period: 10s
+    start_interval: 2s
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
 
 # Hardening shared by the application containers (verified: all images run as non-root with a read-only root fs).
 x-hardening: &hardening
@@ -61,6 +92,16 @@ x-api-env: &api-env
   # come from the AWS default chain, never from this file). AI phases add Ai__Ollama__BaseUrl (http://host.docker.internal:11434). See .env.example.
   Storage__Provider: Local
   Storage__Local__RootPath: /var/lib/enterprise-rag/documents
+  # Grounded answers: the API embeds the question (Ollama on the host, through host.docker.internal on the non-internal `egress`
+  # network) and searches Qdrant (vectordb, internal `backend` network). Neither is contacted at startup and neither is part of
+  # /health/ready: with Ollama or Qdrant down the API stays ready and the answer endpoint returns a 503 problem. The embedding
+  # model and dimensions MUST equal the worker's (the index was built with them; a difference makes answers fail as index_mismatch).
+  Ai__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  Ai__Ollama__EmbeddingModel: ${EMBEDDING_MODEL:-bge-m3}
+  Ai__Ollama__EmbeddingDimensions: ${EMBEDDING_DIMENSIONS:-1024}
+  Ai__Ollama__ChatModel: ${CHAT_MODEL:-qwen3:8b}
+  Qdrant__BaseUrl: http://vectordb:6333
+  Qdrant__ApiKey: ${QDRANT_API_KEY:-}
 
 services:
   # ---------------------------------------------------------------- dev profile
@@ -72,7 +113,24 @@ services:
     volumes:
       - sqlserver-data:/var/opt/mssql
 
+  qdrant:
+    <<: *qdrant
+    profiles: [dev]
+    # Loopback only: the API/tests on the host reach it; nothing else on the network can.
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+
   # ------------------------------------------------------------- deploy profile
+  vectordb:
+    <<: *qdrant
+    profiles: [deploy]
+    # No ports: only containers on the internal `backend` network (the api/worker of later tasks) reach it.
+    volumes:
+      - vectordb-data:/qdrant/storage
+    networks: [backend]
+
   db:
     <<: *sqlserver
     profiles: [deploy]
@@ -142,7 +200,12 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    networks: [backend, frontend]
+      # Start order only (service_started, not service_healthy): the API must become ready even if Qdrant is slow or down.
+      vectordb:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [backend, frontend, egress]
 
   worker:
     <<: *hardening
@@ -154,25 +217,47 @@ services:
       args: *dotnet-build-args
     restart: unless-stopped
     # ValidateOnStart: without the database and storage settings the worker exits at startup and restart-loops.
+    # Ollama runs natively on the host (not in Compose): reached through host.docker.internal on the non-internal `egress`
+    # network; Qdrant (vectordb) through the internal `backend` network. Neither is contacted at startup: with Ollama or Qdrant
+    # down the worker stays up, pauses indexing and retries (documents stay Uploaded or are retried with backoff).
     environment:
       DOTNET_ENVIRONMENT: Production
       Database__ConnectionString: "Server=db,1433;Database=EnterpriseRag;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
       Storage__Provider: Local
       Storage__Local__RootPath: /var/lib/enterprise-rag/documents
+      Ai__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      Ai__Ollama__EmbeddingModel: ${EMBEDDING_MODEL:-bge-m3}
+      Ai__Ollama__EmbeddingDimensions: ${EMBEDDING_DIMENSIONS:-1024}
+      Qdrant__BaseUrl: http://vectordb:6333
+      Qdrant__ApiKey: ${QDRANT_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     tmpfs: [/tmp]
     volumes:
       - documents-data:/var/lib/enterprise-rag/documents
     pids_limit: 256
-    mem_limit: 512m
-    # No healthcheck yet: the worker runs the purge loop but has no endpoint, and its only process is PID 1 (if it dies, the
-    # container exits and `restart: unless-stopped` restarts it), so a probe could only restate "the container runs".
-    # A real liveness signal (heartbeat file or endpoint) arrives with the document-processing loop.
+    # Peak memory of one job: a 50 MiB PDF is buffered (50 MiB) and parsed (about 100 MiB peak in total for the extraction), the
+    # extracted text is capped at Ingestion__MaxExtractedBytes (50 MiB of characters), then chunks and their vectors (about
+    # 4 KiB per chunk) are held while embedding. Jobs run one at a time, so a few hundred MiB is the worst case; 1 GiB leaves
+    # headroom and turns an allocation bomb into an out-of-memory kill of this container (restarted by the policy), not of the host.
+    mem_limit: 1g
+    # Process liveness (not loop progress): a 30 s timer and every loop pass touch /tmp/worker-heartbeat; the file must be newer than
+    # 2 minutes. A dead or fully frozen process stops touching it and shows as unhealthy; a loop stuck on one call does not (the
+    # stale sweep handles that: versions without proof of life for Ingestion__ClaimTimeoutMinutes become worker_lost).
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/worker-heartbeat -mmin -2 2>/dev/null)\""]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    networks: [backend]
+      vectordb:
+        condition: service_healthy
+    networks: [backend, egress]
 
   web:
     <<: *hardening
@@ -211,13 +296,17 @@ services:
     networks: [frontend]
 
 networks:
-  # db, migrate, api, worker. Internal: no route to the outside world (a future AI-calling worker gets an egress network).
+  # db, migrate, api, worker, vectordb. Internal: no route to the outside world.
   backend:
     internal: true
   # web and api only; web publishes the single host port.
   frontend: {}
+  # The worker and the api: the outbound route to Ollama on the host (host.docker.internal). Nothing is published on it, nothing else joins it.
+  egress: {}
 
 volumes:
   sqlserver-data:     # dev profile database
+  qdrant-data:        # dev profile vector database
+  vectordb-data:      # deploy profile vector database (Qdrant)
   db-data:            # deploy profile database
   documents-data:     # deploy: uploaded documents (Phase 3), shared by api and worker, owned by uid 1654

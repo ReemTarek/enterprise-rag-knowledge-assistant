@@ -7,12 +7,16 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   DEPLOY_KEYS,
+  REQUIRED_SECRET_KEYS,
+  SECRET_KEYS,
   generatePassword,
   generateSigningKey,
   isPlaceholder,
   parseEnv,
   updateEnvText,
   validateEnv,
+  vectordbFailure,
+  vectordbReady,
   workerFailure,
   workerRunning,
 } from './deploy-local.mjs';
@@ -156,6 +160,10 @@ test('worker verification: running is fine, restarting/exited is a failure, not-
   assert.equal(workerFailure({ worker: { state: 'created' } }), null);
   assert.equal(workerFailure({ worker: { state: 'running' } }), null);
   assert.equal(workerRunning({ worker: { state: 'running' } }), true);
+  assert.equal(workerFailure({ worker: { state: 'running', health: 'starting' } }), null, 'starting is tolerated');
+  assert.equal(workerRunning({ worker: { state: 'running', health: 'starting' } }), false, 'but not ready');
+  assert.equal(workerRunning({ worker: { state: 'running', health: 'healthy' } }), true);
+  assert.match(workerFailure({ worker: { state: 'running', health: 'unhealthy' } }), /worker is not running/);
   assert.equal(workerRunning({}), false, 'ready requires the worker to be running');
   assert.equal(workerRunning({ worker: { state: 'created' } }), false);
   for (const state of ['restarting', 'exited', 'dead', 'paused']) {
@@ -165,6 +173,21 @@ test('worker verification: running is fine, restarting/exited is a failure, not-
   assert.match(workerFailure({ worker: { state: 'running', health: 'unhealthy' } }), /health=unhealthy/);
 });
 
+test('vectordb verification: starting is fine, exited/restarting/unhealthy is a failure, ready needs healthy', () => {
+  assert.equal(vectordbFailure({}), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'created' } }), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'running', health: 'starting' } }), null);
+  assert.equal(vectordbFailure({ vectordb: { state: 'running', health: 'healthy' } }), null);
+  assert.equal(vectordbReady({ vectordb: { state: 'running', health: 'healthy' } }), true);
+  assert.equal(vectordbReady({ vectordb: { state: 'running', health: 'starting' } }), false);
+  assert.equal(vectordbReady({}), false, 'ready requires the vector database to be healthy');
+  for (const state of ['restarting', 'exited', 'dead', 'paused']) {
+    assert.match(vectordbFailure({ vectordb: { state, exit: 1 } }), /vectordb is not running/, state);
+    assert.equal(vectordbReady({ vectordb: { state } }), false, state);
+  }
+  assert.match(vectordbFailure({ vectordb: { state: 'running', health: 'unhealthy' } }), /health=unhealthy/);
+});
+
 test('docker-compose.yml: worker gets the settings ValidateOnStart needs, still hardened', () => {
   const compose = readFileSync(path.join(repoRoot, 'docker-compose.yml'), 'utf8');
   const worker = compose.slice(compose.indexOf('\n  worker:'), compose.indexOf('\n  web:'));
@@ -172,4 +195,32 @@ test('docker-compose.yml: worker gets the settings ValidateOnStart needs, still 
     assert.ok(worker.includes(key), key);
   assert.ok(worker.includes('documents-data:/var/lib/enterprise-rag/documents'));
   assert.ok(worker.includes('<<: *hardening'));
+});
+
+test('vectordb verification: a vectordb service missing from compose ps is an immediate, clear error', () => {
+  const others = { db: { state: 'running', health: 'healthy' }, api: { state: 'running', health: 'healthy' } };
+  const message = vectordbFailure(others);
+  assert.match(message, /vectordb/);
+  assert.match(message, /missing|not (listed|defined)/i);
+  assert.equal(vectordbFailure({}), null, 'an empty (failed) compose ps stays "still starting"');
+  assert.equal(vectordbReady(others), false);
+});
+
+test('QDRANT_API_KEY is a secret for masking and the leak scan, but optional for validation', () => {
+  assert.ok(SECRET_KEYS.includes('QDRANT_API_KEY'));
+  assert.ok(!REQUIRED_SECRET_KEYS.includes('QDRANT_API_KEY'));
+  assert.deepEqual(
+    validateEnv({
+      MSSQL_SA_PASSWORD: 'Str0ng-Passw0rd!x',
+      JWT_SIGNING_KEY: 'k'.repeat(48),
+      SEED_ADMIN_PASSWORD: 'Admin-Passw0rd-1234',
+      WEB_PORT: '8080',
+    }),
+    [],
+    'an unset QDRANT_API_KEY must not fail validation',
+  );
+  assert.match(
+    validateEnv({ QDRANT_API_KEY: 'CHANGE_ME', MSSQL_SA_PASSWORD: 'Str0ng-Passw0rd!x', JWT_SIGNING_KEY: 'k'.repeat(48), SEED_ADMIN_PASSWORD: 'Admin-Passw0rd-1234', WEB_PORT: '8080' }).join('\n'),
+    /QDRANT_API_KEY is still/,
+  );
 });

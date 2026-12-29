@@ -10,10 +10,24 @@ namespace EnterpriseRag.Worker;
 public sealed class DocumentPurgeService(
     IServiceScopeFactory scopeFactory,
     StorageOptions options,
+    EnterpriseRag.Infrastructure.Storage.SpoolFileSweeper sweeper,
     ILogger<DocumentPurgeService> logger) : BackgroundService
 {
     /// <summary>One purge run. Returns the counts, or null when the run failed (already logged).</summary>
     public async Task<PurgeResult?> RunOnceAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await PurgeAsync(ct);
+        }
+        finally
+        {
+            // Independent of the purge outcome: a failing database must not stop leftover spool files from being swept.
+            SweepSpoolFiles();
+        }
+    }
+
+    private async Task<PurgeResult?> PurgeAsync(CancellationToken ct)
     {
         try
         {
@@ -37,6 +51,22 @@ public sealed class DocumentPurgeService(
             // Type only: exception messages can carry connection strings or paths.
             logger.LogError("Document purge run failed ({ExceptionType}); retrying at the next interval", ex.GetType().Name);
             return null;
+        }
+    }
+
+    private void SweepSpoolFiles()
+    {
+        try
+        {
+            var removed = sweeper.Sweep();
+            if (removed > 0)
+            {
+                logger.LogInformation("Spool sweep removed {Files} leftover temporary files", removed);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Spool sweep failed ({ExceptionType})", ex.GetType().Name);
         }
     }
 

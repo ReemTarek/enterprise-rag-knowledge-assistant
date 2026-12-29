@@ -5,6 +5,7 @@ using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
+using EnterpriseRag.Domain.Indexing;
 using EnterpriseRag.Domain.KnowledgeBases;
 
 namespace EnterpriseRag.Application.Tests.Fakes;
@@ -38,6 +39,8 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     private readonly List<KnowledgeBase> _knowledgeBases = [];
     private readonly List<RefreshToken> _refreshTokens = [];
     private readonly List<AuditLog> _auditLogs = [];
+    private readonly List<IndexConfiguration> _indexConfigurations = [];
+    private readonly List<DocumentChunk> _documentChunks = [];
 
     public IQueryable<User> Users => _users.AsQueryable();
 
@@ -46,6 +49,18 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     public IQueryable<RefreshToken> RefreshTokens => _refreshTokens.AsQueryable();
 
     public IQueryable<AuditLog> AuditLogs => _auditLogs.AsQueryable();
+
+    public IQueryable<IndexConfiguration> IndexConfigurations => _indexConfigurations.AsQueryable();
+
+    public IQueryable<DocumentChunk> DocumentChunks => _documentChunks.AsQueryable();
+
+    public Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) =>
+        Task.FromResult(_documentChunks.RemoveAll(c => c.DocumentId == documentId));
+
+    public IQueryable<KnowledgeBase> AllKnowledgeBases => _knowledgeBases.AsQueryable();
+
+    public Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
+        Task.FromResult(_documentChunks.RemoveAll(c => c.VersionId == versionId && c.IndexConfigurationId == indexConfigurationId));
 
     // Documents model the EF behaviour the upload compensation depends on: the "database" state is the snapshot taken at
     // the last successful save, and a ConflictException clears the "change tracker" — i.e. every document object is
@@ -76,6 +91,8 @@ public sealed class InMemoryAppDbContext : IAppDbContext
             case RefreshToken t: _refreshTokens.Add(t); break;
             case AuditLog a: _auditLogs.Add(a); break;
             case Document d: _documents.Add(d); break;
+            case IndexConfiguration c: _indexConfigurations.Add(c); break;
+            case DocumentChunk k: _documentChunks.Add(k); break;
             default: throw new NotSupportedException(typeof(T).Name);
         }
     }
@@ -116,12 +133,19 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     {
         if (SaveFailures.TryDequeue(out var failure))
         {
-            if (failure is ConflictException)
+            if (failure is ConflictException or DependencyUnavailableException) // the EF context clears its change tracker for both
             {
                 _documents = _committedDocuments.Select(Clone).ToList();
             }
 
             throw failure;
+        }
+
+        // The filtered unique indexes of the real database: at most one Active and one Building index configuration.
+        if (_indexConfigurations.Count(c => c.Status == IndexConfigurationStatus.Active) > 1
+            || _indexConfigurations.Count(c => c.Status == IndexConfigurationStatus.Building) > 1)
+        {
+            throw new ConflictException("The record conflicts with an existing record.");
         }
 
         SaveCount++;

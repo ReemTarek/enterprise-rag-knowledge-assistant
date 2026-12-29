@@ -23,6 +23,7 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         // CurrentVersionId deliberately has NO foreign key: it would form a cycle with DocumentVersions.DocumentId
         // (cascade paths, insert ordering). The domain guarantees it only points at one of the document's own versions.
         builder.Property(d => d.CurrentVersionId);
+        builder.Property(d => d.IndexedVersionId); // same reasoning: no foreign key, the domain keeps it pointing at an own version
 
         // Knowledge bases are only ever soft-deleted, so a hard delete of one with documents is a bug: restrict.
         builder.HasOne<KnowledgeBase>().WithMany().HasForeignKey(d => d.KnowledgeBaseId).OnDelete(DeleteBehavior.Restrict);

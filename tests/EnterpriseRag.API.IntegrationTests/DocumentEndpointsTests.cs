@@ -1,8 +1,11 @@
+using EnterpriseRag.Application.Tests.Fakes;
 using System.Net;
 using System.Text.Json;
 using EnterpriseRag.API.Http;
 using EnterpriseRag.API.IntegrationTests.Support;
+using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Documents;
+using EnterpriseRag.Shared.Options;
 using EnterpriseRag.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -239,7 +242,12 @@ public sealed class DocumentEndpointsTests(ApiDatabaseFixture db) : IAsyncLifeti
             return 0;
         });
         await using var scope = _factory.Services.CreateAsyncScope();
-        var purge = await scope.ServiceProvider.GetRequiredService<PurgeDeletedDocumentsHandler>().HandleAsync(CancellationToken.None);
+        var sp = scope.ServiceProvider;
+        // The purge handler is registered in the Worker host only; built by hand here with an empty in-memory vector store.
+        var purge = await new PurgeDeletedDocumentsHandler(
+                sp.GetRequiredService<IAppDbContext>(), sp.GetRequiredService<IAsyncQueryExecutor>(), sp.GetRequiredService<IFileStorageService>(),
+                new InMemoryVectorStore(), sp.GetRequiredService<StorageOptions>(), sp.GetRequiredService<IDateTimeProvider>(), sp.GetRequiredService<IAuditLogger>())
+            .HandleAsync(CancellationToken.None);
 
         Assert.Equal(1, purge.DocumentsPurged);
         Assert.Equal(0, FileCount(_factory));

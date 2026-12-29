@@ -162,13 +162,175 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   failed upload deletes its partial object. The API refuses to start without `Storage` configuration.
 - **Residual risks (documented, not mitigated in Phase 3)**: no antivirus (`IFileScanner` is a no-op extension point);
   a valid-looking PDF or DOCX can still carry active content or exploit a downstream parser (Phase 4 must parse in a
-  sandbox with limits); a zip entry may declare sizes that differ from the real ones, which is why entries are never fully
-  inflated here; stored objects are not encrypted by the application (use disk encryption or S3 SSE, which the S3 adapter
+  sandbox with limits). A zip entry may declare sizes that differ from the real ones, so declared sizes are only a
+  pre-filter: every entry read goes through `ZipEntryReader.OpenBounded`, which counts the bytes really inflated and throws
+  `InflatedSizeLimitException` (an `IOException`) past the cap (the upload sniff caps at 64 KiB; Phase 4 extraction uses
+  the same reader). Stored objects are not encrypted by the application (use disk encryption or S3 SSE, which the S3 adapter
   requests with `AES256`).
 - **S3**: credentials come only from the SDK default chain (never configuration or git); bucket-level Block Public Access
   and ACL-disabled ownership are deployment responsibilities.
 - **Purge**: runs as a system identity (no user, no ACL) in the Worker, idempotent, continues past individual failures and
-  logs only counts.
+  logs only counts. Each run also sweeps leftover spool files (`SpoolFileSweeper`): `rag-*.tmp` in the temp directory and,
+  for Local storage, `*.tmp` under the storage root (directory symlinks and reparse points are not followed), only when older
+  than `Storage:TempSweepAgeMinutes` (default 60, minimum 5); the sweep also runs when the purge itself fails. Locked
+  files are skipped and stored objects (no `.tmp` extension) are never touched.
+  Caveat under Compose: the API and the Worker each have their own `/tmp` tmpfs, so the Worker's temp-directory sweep never sees
+  spools a crashed API left behind (tmpfs is wiped when the container restarts); only the `*.tmp` sweep of the Local root on
+  the shared volume is effective there.
+
+## Text extraction (Phase 4)
+
+- **Where**: `DocumentProcessor` (Infrastructure, Worker only). PDF through PdfPig 0.1.16 (NuGet id `PdfPig`, Apache-2.0,
+  published by the PdfPig owners; the id `UglyToad.PdfPig` on nuget.org is an unrelated third-party "custom" build and must not
+  be used), DOCX through `ZipEntryReader.OpenBounded` + `XmlReader`, TXT as UTF-8.
+- **Caps**: `Ingestion:MaxExtractedBytes` (default 50 MiB) bounds bytes read, bytes really inflated and extracted characters;
+  `MaxPages` (2000); `ExtractionTimeoutSeconds` (120). A corrupt zip (`InvalidDataException`), the inflate cap
+  (`InflatedSizeLimitException`, an `IOException`), malformed XML, encrypted or truncated PDFs and a timeout all become
+  `extraction_failed`; a file with no text layer or no text runs becomes `no_text`. The exception carries only the code (no inner
+  exception, no parser message), so no document text reaches logs, audit or the database.
+- **XML**: `DtdProcessing.Prohibit`, `XmlResolver = null`, `MaxCharactersFromEntities = 0`: DOCTYPE, external and internal
+  entities are rejected before any entity is read or fetched; extraction never opens a network connection.
+- **Sandbox**: the process-level sandbox is the Worker container itself (non-root, read-only root filesystem, no published
+  ports). A .NET timeout cannot kill a thread stuck inside a parser; it releases the job and the parser stops at the next
+  page or paragraph check. A pathological single PDF page could therefore keep a thread busy until the container is restarted
+  by the claim timeout and the stale sweep.
+- **Poison documents and stack overflow**: a malicious, deeply nested PDF can make PdfPig recurse until the stack overflows.
+  A `StackOverflowException` cannot be caught in .NET: it terminates the whole Worker process (every in-flight job with it),
+  and no `try`/`catch` or timeout helps. The mitigation is not in-process: (1) the Worker runs under the compose restart
+  policy (`unless-stopped`), so the process comes back; (2) the pipeline **increments and persists the attempt counter before
+  any parsing starts** (`SqlIngestionQueue.ClaimNextAsync` calls `StartProcessing` and saves, so `ProcessingAttempts` is
+  already incremented when extraction begins). A document that kills the process is found `Processing` and expired by the
+  stale sweep (`worker_lost`), and after `Ingestion:MaxAttempts` (default 3) it ends `Failed` and is never claimed again
+  instead of crash-looping forever. Cost: up to `MaxAttempts` Worker crashes per poison file, and other jobs in flight at that
+  moment are re-queued by the sweep after `ClaimTimeoutMinutes`. A memory limit is set on the Worker container (see
+  `docs/INFRASTRUCTURE.md`) so an allocation bomb is an out-of-memory kill of the container, not of the host.
+- **Supply chain**: PdfPig is trusted because of who publishes it and how it is used, not because of a NuGet reserved
+  prefix. The package id `PdfPig` is not under a reserved prefix; the evidence is the owners listed on nuget.org (PdfPig,
+  EliotJones, BobLd), the upstream repository (UglyToad/PdfPig, Apache-2.0, matching source and nuspec) and its download
+  history; the version is pinned in `Directory.Packages.props` and `dotnet build` audits advisories (`TreatWarningsAsErrors`).
+  Re-check owners and advisories whenever the version is bumped.
+- **Arabic PDFs**: PdfPig returns right-to-left text in visual order (reversed lines with presentation forms). `ArabicVisualOrder`
+  restores logical order heuristically; letters whose dots are separate glyphs without a ToUnicode entry (seen with a
+  headless-Edge/Skia print of Noto Sans Arabic) can be lost or degraded. Retrieval over such PDFs is weaker than over DOCX or TXT;
+  Word-made PDFs were not available to measure. Brackets `()[]{}<>` are mirrored when a line is reversed and extended
+  Arabic-Indic digits (U+06F0-06F9) stay in reading order, but nested directions, producers that keep marks after their base
+  letter and mixed-direction lines remain heuristic: in a PDF whose producer does NOT mirror brackets the way assumed here,
+  brackets can still end up on the wrong side of a phrase.
+
+## Index lifecycle: delete, purge, replace and rebuild (Phase 4 Task 7)
+
+- **Delete is soft; deleted text does not vanish at once.** A deleted document disappears from every API response at once (soft delete filter).
+  Its vectors cannot reach an answer even before they are removed, because `RetrievalService` re-validates each hit against
+  SQL (document live, same knowledge base, `IndexedVersionId == hit.VersionId`, version `Indexed`); pinned by `RetrievalTests`
+  (`Retrieve_DropsHitOfDeletedDocument_EvenIfVectorRemains` and the neighbouring tests). That is the only guarantee that is immediate.
+  What stays, and for how long, with the defaults:
+  - **Chunk text in the Qdrant payload** stays until the Worker's reconcile pass removes it (`Ingestion__ReconcileIntervalMinutes`,
+    default 10 minutes; it only looks at documents deleted within `Ingestion__OrphanWindowHours`, default 72) or the purge does. If the Worker
+    or Qdrant is down, it stays for as long as they are down.
+  - **The original file and the SQL rows** (including `DocumentChunks.Heading`) stay until the purge, `Storage__PurgeGraceMinutes` (default 60 minutes),
+    which runs every `Storage__PurgeIntervalMinutes` (default 10).
+  - **Deleting a whole knowledge base is not handled by the reconcile pass**: `ReconcileVectorsHandler` selects only documents with
+    `d.IsDeleted`, and deleting a knowledge base does not mark its documents. Their vectors therefore wait for the purge, which removes the documents of a
+    knowledge base soft-deleted longer than `Storage__PurgeGraceMinutes` (default 60 minutes, plus up to one purge interval).
+  This is **not an erasure guarantee**. Backups of SQL Server and the Qdrant volume are not covered at all; remove content there by your own means.
+- **Purge order and outage behaviour.** For every document older than the grace window (and every document of a knowledge base
+  soft-deleted longer than that): vectors in EVERY non-Retired collection (Active and Building) and in any Retired collection that
+  still exists -> `DocumentChunk` rows (the `Heading` column is document content) -> stored objects -> document and version rows. If
+  the vector store is unavailable the document keeps its rows and objects and is retried at the next run, so a document is never
+  purged while its vectors may remain. A retired collection holds document text until it is deleted: `RetireAsync` marks the
+  configuration Retired (an activation already did, in the same save that switched the Active one) and THEN deletes the collection,
+  so a failed delete leaves a Retired configuration with a live collection. The reconcile pass therefore deletes the collection of
+  EVERY Retired configuration whose collection still exists, however long ago it was retired (no time window), and the purge
+  removes a purged document's vectors from such a collection too (tests: `Retire_WhenTheCollectionDeleteFails_...`,
+  `Purge_AlsoRemovesVectorsFromARetiredCollection...`). Residual window: from a failed delete until the next reconcile pass
+  (default 10 minutes while the vector store is reachable; while it is down the text stays in it, as it does in any outage). Counts
+  only in logs; audit carries the document id.
+- **Replace.** The old version stays the answer source until the new version is Indexed. Vectors are activated just before the SQL
+  pointer moves, only when the pointer will move (a superseded older version never activates), and every failure path switches the
+  run's points off again; the old version's vectors are deleted after the switch. At no point do two versions of one document answer
+  from SQL's point of view; a crash can leave a short dual-active window in the vector store, which retrieval ignores (SQL
+  re-validation and over-fetch: `RetrievalTests.Retrieve_BothVersionsOfADocumentActiveInQdrant_OnlyTheSqlIndexedVersionIsReturned`,
+  `..._OldVersionStillActiveAfterThePointerMoved_...`, `..._StaleHitsThatOutrankValidOnes_...`) and the reconcile pass repairs.
+- **Model change and lost collection (rebuild).** `RebuildIndexHandler` builds a new collection for the live embedding model, never
+  adding vectors of another model to an existing collection, validates it per version, then switches configurations in one SQL
+  save and retires the old collection. While it runs, and until it succeeds, queries and new ingests are refused as an index
+  mismatch (trade-off: no answers during a model change; the Worker claims nothing). A source that can never be rebuilt (file
+  gone or unreadable, no text, permanent error) does not block the rest: its version is set to `Failed` with the stable code
+  (`extraction_failed`, `no_text`, `processing_error`; not retried), the document stops being answerable (retrieval needs an
+  `Indexed` version), none of its vectors are written to the new collection and the skip is audited as
+  `index.rebuild_source_skipped` (version id and code only). The vector-count validation covers the versions that were rebuilt.
+  Transient failures (embedding or vector store or database unavailable) still pause the rebuild, flag nothing and retry.
+- **Reconcile never needs SQL changes**, burns no attempts and treats a vector-store outage as "retry later". It assumes one Worker
+  claims and reconciles (multiple workers need a lease: Phase 6).
+
+## Retrieval and answers (Phase 4 Tasks 8 and 9)
+
+- **The vector index is a search aid, not an authority.** `RetrievalService` takes the readable knowledge bases from `IAccessPolicy`
+  (SQL membership, live knowledge bases only; a non-member, an admin who is not a member, a removed member and a deleted knowledge
+  base all get nothing, and nothing is embedded or searched), searches the stored collection of the active index configuration
+  (`GetActiveAsync`: a model or dimension mismatch or a running rebuild is an `IndexMismatchException`, never a search with another
+  model) with a server-side filter of exactly the requested knowledge base plus the active flag, over-fetches
+  (`Rag:OverfetchMultiplier` x `TopK`, at most `Rag:MaxCandidates`), then re-validates EVERY hit against SQL (document live and in that
+  knowledge base, `IndexedVersionId == hit.VersionId`, version `Indexed`) and only then cuts to `TopK`. Titles and version numbers
+  come from SQL; the payload carries no title. A knowledge base with nothing indexed returns nothing without touching Ollama or the
+  index.
+- **Prompt.** `PromptBuilder` (`answer-v1`) puts the rules and the retrieved chunks into the system message and the question alone into
+  the single user message. Each chunk sits between `<<BEGIN n TOKEN>>` and `<<END n TOKEN>>`, where TOKEN is random per request and is
+  regenerated until it occurs in no chunk (a token that keeps colliding fails the request instead of using an unsafe delimiter); the rules
+  declare the blocks untrusted data. Document titles and file names never enter the prompt. Limit: this is prompt hygiene, not a
+  guarantee: a model can still be talked into misbehaving by hostile context, so the hard boundary is what reaches the prompt at all
+  (only chunks of the one authorised knowledge base that passed SQL validation), not the model's obedience.
+- **Answer.** `[n]` markers that do not map to a chunk of the prompt are stripped, citations are built only from the markers that remain,
+  and a reply without a valid citation is replaced by the localized "insufficient information" text (the model's text is discarded). No
+  chunk means no chat call. Audit (`rag.question.asked`, `rag.answer.produced`) holds the knowledge base id, the question length, chunk and
+  citation counts, the insufficient flag and the language code; it never holds the question, the answer or a chunk (pinned by
+  `AnswerQuestionTests.Answer_Audit_NeverContainsQuestionAnswerOrChunkText`).
+  Marker digits: ASCII, Arabic-Indic, Eastern Arabic-Indic (Persian) and fullwidth digits are accepted and normalised to ASCII (a model answering in
+  Arabic keeps its citations); digits of any other script stay plain text, numbers longer than 6 digits are stripped, and nothing throws. The chat
+  output is capped (`Rag:MaxAnswerTokens`, default 700, sent as Ollama `num_predict`) and the context budget (`Rag:MaxContextTokens`, 3000
+  estimated tokens) is sized so system rules + question + context + answer fit `NumCtx` 6144 even when the estimator undercounts Arabic or German.
+- **The endpoint (`POST /api/knowledge-bases/{id}/answer`, Task 9).** Authentication is required (fallback policy); membership is decided
+  by the handler through `IAccessPolicy` on every request, so a non-member, an admin who is not a member and a missing or soft-deleted
+  knowledge base are indistinguishable (identical 404 body), and the membership check runs BEFORE the body is validated (a non-member
+  cannot tell a 404 from a 400). The client sends only the question: knowledge base filters are server-derived. The body is JSON only
+  and at most 32 KiB (`[RequestSizeLimit]`, enforced by Kestrel; the in-memory test host does not enforce it, so the attribute is pinned
+  by a reflection test); the responses carry `Cache-Control: no-store`. A question over `Rag:MaxQuestionChars` or empty is a 400 whose
+  messages never repeat it.
+- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window of `RateLimit:WindowSeconds` = 60 s, valid range 1 to 3600; the window applies to the login, refresh, upload and answer policies alike, so a smaller value shortens every "per minute" limit's period; keep 60 in production, tests change it) partitions by the authenticated user id
+  (`sub`), not by IP (tested: two users behind one address have separate budgets); an unauthenticated request falls to the IP bucket
+  and is rejected with 401 later in the pipeline, but the limiter runs BEFORE authentication, so an anonymous caller who exhausts the shared per-IP bucket gets a 429 instead of the 401. Every request counts, including invalid and 404 ones, so the limit cannot be used to probe. On top
+  of it one Ollama host is protected by the chat concurrency gate (`Ai:Ollama:MaxConcurrentChats`, bounded wait, then a 503 `busy`).
+- **Dependency failures never leak internals.** `DependencyUnavailableException`, `ServiceBusyException` and `IndexMismatchException`
+  become 503 problems whose body carries a `code` from a fixed allow-list (`embedding_unavailable`, `chat_unavailable`,
+  `vector_store_unavailable`, `timeout`, `database_unavailable`, `index_mismatch`, `busy`; an unknown code becomes
+  `dependency_unavailable`). The exception message, its inner exception, hosts, ports and URLs are not in the body and not in the log
+  (one Warning line with the code and the exception type name). Pinned with exceptions that carry marker text and internal addresses.
+- **No text in logs or audit (API level).** `AnswerSecurityTests` captures every Serilog event of the running host with the minimum level AND
+every `Serilog:MinimumLevel:Override` of `appsettings.json` forced to Verbose (so framework categories at Trace/Debug are included), with
+properties and exceptions, plus the audit table, and asserts that the question, the answer, a chunk's text, a document title and a file
+name appear nowhere, for a success, an "insufficient" answer, a 404, a 400, a 429 and a 503. This found a real leak: at Trace, MVC
+(`ControllerActionInvoker`) logs the action arguments through `ToString()`, and the generated record printer wrote the question into the
+line. `AnswerRequest`, `AnswerQuestionCommand`, `AnswerDto` and `CitationDto` now override `ToString()` with a redacted form. Honest scope:
+the guarantee is "nothing in OUR code and nothing in the framework categories exercised by these tests logs that text, at any level, in the
+tested paths"; a new framework logger or a new DTO that carries text is not covered until a test exercises it. The default levels
+(Information, framework Warning) never reach those Trace lines; Trace/Debug should not be enabled in production regardless.
+- **`GET /api/admin/dependencies` (admin only).** Ollama and Qdrant status (name, status, stable code; no host, URL or model name). It replaces
+  an earlier anonymous `/health/dependencies`, which was wrong twice: in the Compose deployment the `web` proxy forwards only
+  `/health/live` and `/health/ready` (every other `/health/*` is 404) and the API container publishes no port, so the anonymous endpoint was
+  unreachable there; and anonymous exposure told anyone who could reach a host-run API whether Ollama and its models were up. Admin-only is
+  reachable through the proxy (`/api/` is forwarded), needs a token, and each call still reaches out to Ollama and Qdrant, so the report is
+  cached for 5 s and the checks have a 5 s timeout (the per-user answer limit does not apply: an admin is trusted, the cache bounds the
+  load). It is not part of `/health/ready`: readiness (and the container health check) must not depend on Ollama. Tests: admin 200, member
+  403, anonymous 401, the old anonymous route gone.
+- **Compose.** The API container joins the non-internal `egress` network (with the worker; nothing else) to reach Ollama through
+  `host.docker.internal`, and reaches Qdrant (`vectordb`) over the internal `backend` network. Its Ollama and Qdrant settings contain no
+  secret (`QDRANT_API_KEY`, optional, comes from `.env`). The embedding model and dimensions must equal the worker's.
+- **Egress trade-off (API and Worker containers).** Docker cannot restrict a non-internal network to one destination, so the `egress` network
+  gives both containers a route to the whole outside world, not just Ollama. The API is the exposed service: an SSRF or remote-code-execution
+  bug in it would gain an outbound route it did not have before (exfiltration, callbacks), and `host.docker.internal` also reaches every
+  port the host listens on, not only 11434. Mitigations NOT done (future hardening): a host firewall rule on the Docker bridge that allows only
+  the Ollama port on the host and drops the rest, or an Ollama-only forward proxy container on an internal network that holds the only
+  egress route. The code contains no user-supplied URL fetch, which is what keeps this at "defence in depth missing", not "known hole".
 
 ## Known trade-offs and deferred items
 

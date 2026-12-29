@@ -23,3 +23,6 @@ Thumbs.db
 
 # Local development document storage (Storage:Local:RootPath in appsettings.Development.json)
 .data/
+
+# Evaluation output and other local build artefacts (opt-in RAG_EVAL=1 runs write artifacts/evaluation)
+artifacts/

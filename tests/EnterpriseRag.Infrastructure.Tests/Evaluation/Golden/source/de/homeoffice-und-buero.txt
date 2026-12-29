@@ -1,0 +1,23 @@
+# Homeoffice und Büro bei Lumen Freight
+
+Lumen Freight ist ein erfundenes Logistikunternehmen. Dieses Dokument ist ein ausgedachtes Beispiel für Softwaretests.
+
+# Homeoffice
+
+Mitarbeitende dürfen bis zu 2 Tage pro Woche im Homeoffice arbeiten. Die Tage werden mit der Teamleitung abgestimmt. Die Kernarbeitszeit ist täglich von 10:00 bis 15:00 Uhr; in dieser Zeit sind alle erreichbar.
+
+# Anwesenheitstage
+
+Jedes Team ist dienstags und donnerstags gemeinsam im Büro. An diesen Tagen finden Besprechungen, Workshops und Abstimmungen vor Ort statt. Ausnahmen genehmigt die Teamleitung.
+
+# Ausstattung für das Homeoffice
+
+Für die Einrichtung des Arbeitsplatzes zu Hause zahlt das Unternehmen einmalig einen Zuschuss von 300 EUR, zum Beispiel für einen Bürostuhl oder einen Schreibtisch. Zusätzlich gibt es einen monatlichen Internetzuschuss von 20 EUR. Der Firmenlaptop wird vom Unternehmen gestellt.
+
+# Arbeitsplätze im Büro
+
+Schreibtische im Büro werden über das Buchungsportal reserviert, spätestens am Vortag. Am Ende des Arbeitstags wird der Schreibtisch aufgeräumt hinterlassen (Clean-Desk-Regel). Persönliche Gegenstände gehören in die abschließbaren Rollcontainer.
+
+# Datenschutz im Homeoffice
+
+Vertrauliche Unterlagen werden zu Hause nicht ausgedruckt. Bildschirme werden beim Verlassen des Arbeitsplatzes gesperrt. Die Arbeit in öffentlichen Räumen wie Cafés ist nur mit Blickschutzfolie erlaubt.

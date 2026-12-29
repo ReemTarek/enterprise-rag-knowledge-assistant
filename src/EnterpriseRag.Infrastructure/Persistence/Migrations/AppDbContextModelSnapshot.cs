@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216172245_AddDocuments";
+    public override string LastMigrationId => "20261228162936_AddIndexingState";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -81,6 +81,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("DeletedAt")
                     .HasColumnType("datetime2");
 
+                b.Property<Guid?>("IndexedVersionId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<bool>("IsDeleted")
                     .HasColumnType("bit");
 
@@ -121,6 +124,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<int?>("ChunkCount")
+                    .HasColumnType("int");
+
                 b.Property<string>("ContentType")
                     .IsRequired()
                     .HasMaxLength(128)
@@ -143,13 +149,27 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("FileType")
                     .HasColumnType("int");
 
+                b.Property<Guid?>("IndexConfigurationId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid>("KnowledgeBaseId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("NextAttemptAt")
+                    .HasColumnType("datetime2");
 
                 b.Property<string>("OriginalFileName")
                     .IsRequired()
                     .HasMaxLength(255)
                     .HasColumnType("nvarchar(255)");
+
+                b.Property<int>("ProcessingAttempts")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int")
+                    .HasDefaultValue(0);
+
+                b.Property<DateTime?>("ProcessingStartedAt")
+                    .HasColumnType("datetime2");
 
                 b.Property<byte[]>("RowVersion")
                     .IsConcurrencyToken()
@@ -184,6 +204,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("VersionNumber")
                     .HasColumnType("int");
 
+                b.Property<string>("WarningCode")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
                 b.HasKey("Id");
 
                 b.HasIndex("DocumentId", "VersionNumber")
@@ -192,7 +216,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("KnowledgeBaseId", "Sha256")
                     .IsUnique()
                     .HasDatabaseName("IX_DocumentVersions_KnowledgeBaseId_Sha256")
-                    .HasFilter("[Status] = 2 AND [Sha256] IS NOT NULL");
+                    .HasFilter("[Status] IN (2, 3, 4) AND [Sha256] IS NOT NULL");
+
+                b.HasIndex("Status", "CreatedAt")
+                    .HasDatabaseName("IX_DocumentVersions_Status_CreatedAt_PendingWork")
+                    .HasFilter("[Status] IN (2, 3, 5)");
 
                 b.ToTable("DocumentVersions");
             });
@@ -308,6 +336,121 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Users");
             });
 
+        modelBuilder.Entity("EnterpriseRag.Domain.Indexing.DocumentChunk", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("ChunkIndex")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("DocumentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Heading")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
+                b.Property<Guid>("IndexConfigurationId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("KnowledgeBaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("PageEnd")
+                    .HasColumnType("int");
+
+                b.Property<int?>("PageStart")
+                    .HasColumnType("int");
+
+                b.Property<string>("TextSha256")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("char(64)")
+                    .IsFixedLength();
+
+                b.Property<int>("TokenCount")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("VersionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DocumentId");
+
+                b.HasIndex("IndexConfigurationId");
+
+                b.HasIndex("KnowledgeBaseId", "IndexConfigurationId");
+
+                b.HasIndex("VersionId", "IndexConfigurationId", "ChunkIndex")
+                    .IsUnique();
+
+                b.ToTable("DocumentChunks");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Indexing.IndexConfiguration", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("ActivatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("ChunkOverlap")
+                    .HasColumnType("int");
+
+                b.Property<int>("ChunkSize")
+                    .HasColumnType("int");
+
+                b.Property<string>("CollectionName")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("Dimensions")
+                    .HasColumnType("int");
+
+                b.Property<string>("EmbeddingModel")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("Status")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedBy")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CollectionName")
+                    .IsUnique();
+
+                b.HasIndex(new[] { "Status" }, "UX_IndexConfigurations_SingleActive")
+                    .IsUnique()
+                    .HasFilter("[Status] = 1");
+
+                b.HasIndex(new[] { "Status" }, "UX_IndexConfigurations_SingleBuilding")
+                    .IsUnique()
+                    .HasFilter("[Status] = 0");
+
+                b.ToTable("IndexConfigurations");
+            });
+
         modelBuilder.Entity("EnterpriseRag.Domain.KnowledgeBases.KnowledgeBase", b =>
             {
                 b.Property<Guid>("Id")
@@ -400,6 +543,21 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("EnterpriseRag.Domain.Identity.User", null)
                     .WithMany()
                     .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Indexing.DocumentChunk", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.Indexing.IndexConfiguration", null)
+                    .WithMany()
+                    .HasForeignKey("IndexConfigurationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("EnterpriseRag.Domain.Documents.DocumentVersion", null)
+                    .WithMany()
+                    .HasForeignKey("VersionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

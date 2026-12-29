@@ -233,7 +233,7 @@ public sealed class FileInspector(IFileStorageService storage) : IFileInspector
     /// <summary>Reads a bounded prefix of the entry: proves it inflates, without trusting declared sizes.</summary>
     private static void Sniff(ZipArchiveEntry entry)
     {
-        using var s = entry.Open();
+        using var s = ZipEntryReader.OpenBounded(entry, SniffBytes);
         var buffer = new byte[SniffBytes];
         var total = 0;
         int n;

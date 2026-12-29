@@ -23,4 +23,14 @@
     <ProjectReference Include="..\..\src\EnterpriseRag.Domain\EnterpriseRag.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\AiFakes.cs" Link="Fakes\AiFakes.cs" />
+    <Compile Include="..\EnterpriseRag.Application.Tests\Fakes\InMemoryVectorStore.cs" Link="Fakes\InMemoryVectorStore.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Extraction\Fixtures\*.pdf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Evaluation\Golden\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

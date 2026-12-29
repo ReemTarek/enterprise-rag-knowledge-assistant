@@ -1,0 +1,14 @@
+[
+  { "knowledgeBase": "A", "language": "en", "name": "leave-policy",            "format": "txt" },
+  { "knowledgeBase": "A", "language": "en", "name": "expense-policy",          "format": "docx" },
+  { "knowledgeBase": "A", "language": "en", "name": "it-security",             "format": "pdf" },
+  { "knowledgeBase": "A", "language": "en", "name": "warehouse-meeting-notes", "format": "txt" },
+  { "knowledgeBase": "A", "language": "de", "name": "homeoffice-und-buero",    "format": "docx" },
+  { "knowledgeBase": "A", "language": "de", "name": "weiterbildung",           "format": "txt" },
+  { "knowledgeBase": "A", "language": "de", "name": "besucher-und-gebaeude",   "format": "pdf" },
+  { "knowledgeBase": "A", "language": "ar", "name": "new-employee-guide",      "format": "pdf" },
+  { "knowledgeBase": "A", "language": "ar", "name": "complaint-handling",      "format": "txt" },
+  { "knowledgeBase": "A", "language": "ar", "name": "health-and-safety",       "format": "docx" },
+  { "knowledgeBase": "B", "language": "en", "name": "aurora-scan-faq",         "format": "txt" },
+  { "knowledgeBase": "B", "language": "de", "name": "aurora-scan-handbuch",    "format": "docx" }
+]

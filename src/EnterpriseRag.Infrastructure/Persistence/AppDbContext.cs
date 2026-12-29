@@ -3,6 +3,7 @@ using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
+using EnterpriseRag.Domain.Indexing;
 using EnterpriseRag.Domain.KnowledgeBases;
 using EnterpriseRag.Infrastructure.Persistence.Configurations;
 using Microsoft.Data.SqlClient;
@@ -30,12 +31,29 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public DbSet<DocumentVersion> DocumentVersions => Set<DocumentVersion>();
 
+    public DbSet<IndexConfiguration> IndexConfigurations => Set<IndexConfiguration>();
+
+    public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
+
     IQueryable<User> IAppDbContext.Users => Users;
 
     // The port promises whole aggregates: members are always loaded (and membership predicates translate to SQL).
     IQueryable<KnowledgeBase> IAppDbContext.KnowledgeBases => KnowledgeBases.Include(k => k.Members);
 
     IQueryable<RefreshToken> IAppDbContext.RefreshTokens => RefreshTokens;
+
+    IQueryable<IndexConfiguration> IAppDbContext.IndexConfigurations => IndexConfigurations;
+
+    IQueryable<DocumentChunk> IAppDbContext.DocumentChunks => DocumentChunks;
+
+    Task<int> IAppDbContext.RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
+        DocumentChunks.Where(c => c.VersionId == versionId && c.IndexConfigurationId == indexConfigurationId).ExecuteDeleteAsync(ct);
+
+    Task<int> IAppDbContext.RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) =>
+        DocumentChunks.Where(c => c.DocumentId == documentId).ExecuteDeleteAsync(ct);
+
+    // Purge only: bypasses the soft-delete filter.
+    IQueryable<KnowledgeBase> IAppDbContext.AllKnowledgeBases => KnowledgeBases.IgnoreQueryFilters();
 
     IQueryable<AuditLog> IAppDbContext.AuditLogs => AuditLogs;
 
@@ -116,6 +134,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                     : sql.Message.Contains(DocumentVersionConfiguration.ActiveHashIndexName, StringComparison.Ordinal)
                         ? DuplicateDocumentContentMessage
                         : "The record conflicts with an existing record.");
+        }
+        catch (Exception ex) when (DatabaseFailures.IsDatabaseFailure(ex))
+        {
+            // Not a conflict: the statement failed or the server is unreachable. Retryable infrastructure error, not a document problem.
+            ChangeTracker.Clear();
+            _clientPreconditioned.Clear();
+            throw DatabaseFailures.ToDependencyUnavailable(ex);
         }
     }
 
