@@ -244,9 +244,7 @@ curl -s http://127.0.0.1:5180/api/admin/dependencies -H "Authorization: Bearer <
 ```
 
 Limits, stated plainly: at most 10 questions per user per minute (429 with `Retry-After`), questions up to 2000 characters, an answer is
-capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. The quality of the
-retrieval and of the answers (including whether the model always cites) has not been measured yet; that is the evaluation task of
-this phase.
+capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. Quality was measured once, on a 44-question synthetic smoke set (hit 0.97 with `bge-m3`; the model cited correctly in 34 of 35 replies; two Arabic unanswerable questions got a cited "no information" reply): see [docs/evaluation/2026-12-phase4-results.md](docs/evaluation/2026-12-phase4-results.md). It is not a benchmark of your documents.
 
 Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Development).
 
