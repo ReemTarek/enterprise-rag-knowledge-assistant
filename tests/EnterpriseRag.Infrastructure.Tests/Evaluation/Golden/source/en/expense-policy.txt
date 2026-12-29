@@ -1,0 +1,23 @@
+# Travel and Expense Policy of Lumen Freight
+
+Lumen Freight is a fictional logistics company. This policy is an invented example for software testing.
+
+# Meals
+
+For business trips within the country the meal allowance is 25 EUR per day. For trips abroad it is 40 EUR per day. Alcohol is never reimbursed. If the host or the client pays for a meal, the allowance for that meal is deducted.
+
+# Accommodation
+
+Hotel rooms are reimbursed up to 140 EUR per night. In the cities of Zurich, London and Paris the limit is 180 EUR per night. Employees book through the corporate travel portal whenever possible so that negotiated rates apply.
+
+# Transport
+
+Train journeys under 4 hours are booked in second class. Flights with a duration of less than 6 hours are booked in economy class; for longer flights premium economy is allowed. Private cars are reimbursed at 0.30 EUR per kilometre. Taxis are only reimbursed when no public transport is available or when the employee travels late at night.
+
+# Receipts and claims
+
+A receipt is required for every expense above 15 EUR. Expense claims must be submitted within 30 days after the end of the trip, otherwise they are rejected. Finance reimburses approved claims within 14 days. Claims above 1,000 EUR need the signature of the department head.
+
+# Corporate card
+
+The corporate credit card is issued after the probation period. It is used only for business expenses. Private purchases on the card must be reported and repaid within one month.

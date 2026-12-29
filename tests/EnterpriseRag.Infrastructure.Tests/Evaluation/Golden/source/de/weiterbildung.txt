@@ -1,0 +1,19 @@
+# Weiterbildung bei Lumen Freight
+
+Lumen Freight ist ein erfundenes Logistikunternehmen. Dieses Dokument ist ein ausgedachtes Beispiel für Softwaretests.
+
+# Weiterbildungsbudget
+
+Jede Mitarbeiterin und jeder Mitarbeiter hat ein Weiterbildungsbudget von 1.500 EUR pro Jahr. Das Budget kann für Kurse, Zertifizierungen, Fachbücher und Konferenzen verwendet werden. Nicht genutztes Budget verfällt am Jahresende.
+
+# Bildungsurlaub
+
+Zusätzlich stehen jedem Mitarbeitenden 5 Tage Bildungsurlaub pro Jahr zu. Der Bildungsurlaub wird mindestens vier Wochen vorher bei der Teamleitung beantragt. Die Teamleitung entscheidet innerhalb von zwei Wochen.
+
+# Rückzahlung
+
+Verlässt eine Mitarbeiterin oder ein Mitarbeiter das Unternehmen innerhalb von 12 Monaten nach einer geförderten Weiterbildung, müssen die Kosten teilweise zurückgezahlt werden. Bei einer Kündigung in den ersten 6 Monaten sind es 100 Prozent, zwischen dem 7. und dem 12. Monat 50 Prozent der Kosten.
+
+# Sprachkurse und Konferenzen
+
+Sprachkurse für Deutsch und Englisch werden vom Unternehmen vollständig bezahlt. Nach dem Besuch einer Konferenz schreiben die Teilnehmenden innerhalb von 14 Tagen einen kurzen Bericht für das Team.

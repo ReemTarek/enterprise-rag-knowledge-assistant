@@ -1,0 +1,27 @@
+# Besucher und Gebäude bei Lumen Freight
+
+Lumen Freight ist ein erfundenes Logistikunternehmen. Dieses Dokument ist ein ausgedachtes Beispiel für Softwaretests.
+
+# Besucher
+
+Besucher melden sich am Empfang an und erhalten einen Besucherausweis, den sie sichtbar tragen. Besucher werden immer von einer Mitarbeiterin oder einem Mitarbeiter begleitet. Das Gebäude ist werktags von 06:00 bis 21:00 Uhr geöffnet.
+
+# Parken und Mobilität
+
+Auf dem Parkplatz stehen 40 Stellplätze zur Verfügung, davon 8 mit Ladestation für Elektrofahrzeuge. Fahrradständer befinden sich überdacht neben dem Haupteingang. Wer mit dem Fahrrad kommt, kann die Umkleide und die Duschen im Untergeschoss nutzen.
+
+# Notfall und Brandschutz
+
+Die Notrufnummer ist 112, intern gilt die Durchwahl 3300. Im Brandfall wird das Gebäude über die Treppenhäuser verlassen; Aufzüge dürfen nicht benutzt werden. Der Sammelplatz ist der Sammelplatz Nord auf dem Parkplatz B. Im Unternehmen gibt es 12 ausgebildete Ersthelfer.
+---page---
+# Anlieferungen
+
+Lieferungen werden am Tor 3 der Laderampe angenommen, und zwar werktags zwischen 07:00 und 15:00 Uhr. Außerhalb dieser Zeiten wird nicht entladen. Lieferanten melden sich vorher telefonisch beim Wareneingang an.
+
+# Abfall und Recycling
+
+Abfall wird in Papier, Kunststoff, Glas und Restmüll getrennt. Die Sammelstellen befinden sich auf jeder Etage neben der Teeküche. Sondermüll wie Batterien wird nur an der zentralen Sammelstelle im Untergeschoss abgegeben.
+
+# Besucher-WLAN
+
+Besucher nutzen das getrennte WLAN für Gäste. Es hat keinen Zugang zu internen Systemen. Das Passwort erhalten Besucher am Empfang.

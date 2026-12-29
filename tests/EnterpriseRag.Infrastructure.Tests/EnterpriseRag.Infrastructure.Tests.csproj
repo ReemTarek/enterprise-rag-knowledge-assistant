@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <None Include="Extraction\Fixtures\*.pdf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Evaluation\Golden\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

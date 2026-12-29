@@ -1,0 +1,15 @@
+# Aurora Scan 200 Product FAQ
+
+The Aurora Scan 200 is a fictional handheld barcode scanner. This FAQ is an invented example for software testing.
+
+# Warranty
+
+The Aurora Scan 200 comes with a warranty of 24 months from the date of purchase. The warranty covers manufacturing defects but not drops or liquid damage.
+
+# Battery
+
+One full charge lasts about 12 hours of continuous scanning. A full charge takes 3 hours with the supplied cradle.
+
+# Protection
+
+The housing is rated IP54 and the scanner survives drops from 1.2 metres onto concrete.

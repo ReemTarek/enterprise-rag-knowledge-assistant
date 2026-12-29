@@ -1,0 +1,23 @@
+# Leave and Absence Policy of Lumen Freight
+
+Lumen Freight is a fictional logistics company. This policy is an invented example for software testing.
+
+# Annual leave
+
+Every full-time employee is entitled to 28 paid working days of annual leave per calendar year. Part-time employees receive the same entitlement pro rata. Leave of more than five consecutive working days must be requested in the HR portal at least 10 working days in advance. Shorter leave only needs the approval of the direct supervisor.
+
+# Carry-over
+
+Unused annual leave may be carried over to the next year, but at most 5 days. Carried-over days expire on 31 March of the following year. Days above the limit are forfeited unless the employee could not take them because of long-term illness.
+
+# Sick leave
+
+Employees report sick leave to their supervisor before the start of the working day. A medical certificate is required from the third consecutive day of absence. Sick leave does not reduce annual leave. After six weeks of continuous illness the HR department invites the employee to a return-to-work conversation.
+
+# Parental leave
+
+Employees who become parents are entitled to 14 weeks of fully paid parental leave. The leave can be taken in one block or split into two blocks within the first 12 months. The request is submitted at least 8 weeks before the planned start.
+
+# Unpaid leave and public holidays
+
+Unpaid leave of up to 3 months can be granted by the head of department for important personal reasons, for example further study. The 24th and the 31st of December are half working days for all employees.

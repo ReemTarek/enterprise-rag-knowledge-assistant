@@ -120,7 +120,7 @@ public class OptionsValidationTests
     {
         using var sp = Build(Valid());
         var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
-        Assert.Equal((0.45f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
+        Assert.Equal((0.50f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
     }
 
     [Theory]
