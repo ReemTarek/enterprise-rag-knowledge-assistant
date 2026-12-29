@@ -255,11 +255,19 @@ public sealed class AnswerEndpointTests(ApiDatabaseFixture db) : IAsyncLifetime
         var rejected = await shortWindow.AskAsync(owner.Token, kb, Question);
         var retryAfter = int.Parse(Assert.Single(rejected.Headers.GetValues("Retry-After")));
 
-        await Task.Delay(TimeSpan.FromSeconds(3.5));
+        // The limiter runs on its own real timer (no TimeProvider seam), so instead of sleeping a fixed time with a thin margin the
+        // test polls: rejected requests consume no permit, and the first accepted one must arrive well inside a generous ceiling
+        // (a 60 s window would not end within it).
+        var recovered = false;
+        for (var i = 0; i < 40 && !recovered; i++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+            recovered = (await shortWindow.AskAsync(owner.Token, kb, Question)).StatusCode == HttpStatusCode.OK;
+        }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
         Assert.InRange(retryAfter, 1, 3); // a 60 s window would say up to 60
-        Assert.Equal(HttpStatusCode.OK, (await shortWindow.AskAsync(owner.Token, kb, Question)).StatusCode);
+        Assert.True(recovered, "the permit did not return within 10 s of a 3 s window");
     }
 
     [Fact]

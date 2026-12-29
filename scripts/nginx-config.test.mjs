@@ -50,3 +50,8 @@ test('the /api/ proxy timeout stays bounded (a stuck upstream must not hold a co
   const api = locationBlock('location ^~ /api/ {');
   assert.ok(seconds(api, 'proxy_read_timeout') <= 900);
 });
+
+test('the worst-case model assumes exactly one chat attempt: the chat adapter must not retry', () => {
+  const chat = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Infrastructure/Ai/OllamaChatCompletionService.cs'), 'utf8');
+  assert.match(chat, /PostAsync<OllamaChatRequest, OllamaChatResponse>\([^;]*maxAttempts:\s*1/s, 'chat must be sent with maxAttempts: 1');
+});

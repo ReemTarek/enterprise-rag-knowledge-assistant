@@ -13,11 +13,14 @@ public sealed class RagOptions : IValidatableObject
     [Range(1, int.MaxValue)]
     public int TopK { get; set; } = 5;
 
-    /// Minimum cosine similarity of a hit. 0.50 is the value measured by the Task 10 golden-set sweep with bge-m3 (see docs/evaluation/2026-12-phase4-results.md); it sits close to a cliff, so re-measure after changing models or chunking.
-    /// Minimum cosine similarity of a hit. The initial value is a starting point; Task 10's golden-set sweep sets the measured one.
+    /// <summary>
+    /// Minimum cosine similarity of a hit (<c>Rag__ScoreThreshold</c>). The default 0.45 is deliberately lenient: the Task 10 sweep
+    /// (docs/evaluation/2026-12-phase4-results.md) favoured 0.50 with bge-m3 on a small synthetic corpus, but that value sits only
+    /// about 0.03 under the lowest answerable top-1 score and loses answerable questions above about 0.53, so it is documented as a
+    /// stricter option, not the default. Re-tune per corpus and model.
     /// </summary>
     [Range(0.0, 1.0)]
-    public float ScoreThreshold { get; set; } = 0.50f;
+    public float ScoreThreshold { get; set; } = 0.45f;
 
     /// <summary>Longest accepted question after trimming (characters).</summary>
     [Range(1, 100_000)]

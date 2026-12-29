@@ -215,16 +215,24 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   Word-made PDFs were not available to measure. Brackets `()[]{}<>` are mirrored when a line is reversed and extended
   Arabic-Indic digits (U+06F0-06F9) stay in reading order, but nested directions, producers that keep marks after their base
   letter and mixed-direction lines remain heuristic: in a PDF whose producer does NOT mirror brackets the way assumed here,
-  brackets can still end up on the wrong side of a phrase. See `.superpowers/sdd/2026-12-20-phase4-rag/task-5-report.md`.
+  brackets can still end up on the wrong side of a phrase.
 
 ## Index lifecycle: delete, purge, replace and rebuild (Phase 4 Task 7)
 
-- **Delete is soft, vectors follow quickly.** A deleted document disappears from every API response at once (soft delete filter).
-  Its vectors cannot reach an answer even before they are removed, because `RetrievalService` (Task 8) re-validates each hit against
+- **Delete is soft; deleted text does not vanish at once.** A deleted document disappears from every API response at once (soft delete filter).
+  Its vectors cannot reach an answer even before they are removed, because `RetrievalService` re-validates each hit against
   SQL (document live, same knowledge base, `IndexedVersionId == hit.VersionId`, version `Indexed`); pinned by `RetrievalTests`
-  (`Retrieve_DropsHitOfDeletedDocument_EvenIfVectorRemains` and the neighbouring tests). The answer endpoint that exposes it arrives in Task 9. The reconcile pass removes the vectors and chunk rows of a
-  soft-deleted document within minutes (`ReconcileVectorsHandler`, inside the recent-activity window); the purge removes them
-  for good after `Storage:PurgeGraceMinutes` together with the stored objects and the rows.
+  (`Retrieve_DropsHitOfDeletedDocument_EvenIfVectorRemains` and the neighbouring tests). That is the only guarantee that is immediate.
+  What stays, and for how long, with the defaults:
+  - **Chunk text in the Qdrant payload** stays until the Worker's reconcile pass removes it (`Ingestion__ReconcileIntervalMinutes`,
+    default 10 minutes; it only looks at documents deleted within `Ingestion__OrphanWindowHours`, default 72) or the purge does. If the Worker
+    or Qdrant is down, it stays for as long as they are down.
+  - **The original file and the SQL rows** (including `DocumentChunks.Heading`) stay until the purge, `Storage__PurgeGraceMinutes` (default 60 minutes),
+    which runs every `Storage__PurgeIntervalMinutes` (default 10).
+  - **Deleting a whole knowledge base is not handled by the reconcile pass**: `ReconcileVectorsHandler` selects only documents with
+    `d.IsDeleted`, and deleting a knowledge base does not mark its documents. Their vectors therefore wait for the purge, which removes the documents of a
+    knowledge base soft-deleted longer than `Storage__PurgeGraceMinutes` (default 60 minutes, plus up to one purge interval).
+  This is **not an erasure guarantee**. Backups of SQL Server and the Qdrant volume are not covered at all; remove content there by your own means.
 - **Purge order and outage behaviour.** For every document older than the grace window (and every document of a knowledge base
   soft-deleted longer than that): vectors in EVERY non-Retired collection (Active and Building) and in any Retired collection that
   still exists -> `DocumentChunk` rows (the `Heading` column is document content) -> stored objects -> document and version rows. If
@@ -288,7 +296,7 @@ Details and verification: `docs/INFRASTRUCTURE.md` "Deployment".
   and at most 32 KiB (`[RequestSizeLimit]`, enforced by Kestrel; the in-memory test host does not enforce it, so the attribute is pinned
   by a reflection test); the responses carry `Cache-Control: no-store`. A question over `Rag:MaxQuestionChars` or empty is a 400 whose
   messages never repeat it.
-- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window of `RateLimit:WindowSeconds` = 60 s; tests widen the window so a count-based assertion cannot straddle a boundary) partitions by the authenticated user id
+- **Per-user rate limit.** `RateLimit:AnswerPermitsPerMinute` (default 10, fixed window of `RateLimit:WindowSeconds` = 60 s, valid range 1 to 3600; the window applies to the login, refresh, upload and answer policies alike, so a smaller value shortens every "per minute" limit's period; keep 60 in production, tests change it) partitions by the authenticated user id
   (`sub`), not by IP (tested: two users behind one address have separate budgets); an unauthenticated request falls to the IP bucket
   and is rejected with 401 later in the pipeline, but the limiter runs BEFORE authentication, so an anonymous caller who exhausts the shared per-IP bucket gets a 429 instead of the 401. Every request counts, including invalid and 404 ones, so the limit cannot be used to probe. On top
   of it one Ollama host is protected by the chat concurrency gate (`Ai:Ollama:MaxConcurrentChats`, bounded wait, then a 503 `busy`).

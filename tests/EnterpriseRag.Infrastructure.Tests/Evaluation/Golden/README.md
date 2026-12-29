@@ -6,8 +6,8 @@ always-on `GoldenCorpusTests`.
 ## Provenance and licence
 
 - Every sentence in `source/` was written for this repository by the project's own tooling. "Lumen Freight", "Aurora Scan 200", all
-  numbers, extension numbers and rules are fictional. **No copyrighted, private or real company text is used.** The files in `source/`
-  and `corpus/` and `questions.json` are released under the same licence as the repository.
+  numbers, extension numbers and rules are fictional. **No copyrighted, private or real company text is used.** No repository licence has been chosen yet; these files were written for this project's tests
+  and may be used for testing it.
 - The German and Arabic texts were **not** reviewed by native speakers (a limit of the evaluation, see the docs).
 - The PDFs in `corpus/` were printed by headless Microsoft Edge from HTML (`tools/make-pdfs.mjs`) and embed subsets of two fonts, both
   SIL Open Font License 1.1: **Noto Sans** (Copyright 2022 The Noto Project Authors, https://github.com/notofonts/latin-greek-cyrillic) for

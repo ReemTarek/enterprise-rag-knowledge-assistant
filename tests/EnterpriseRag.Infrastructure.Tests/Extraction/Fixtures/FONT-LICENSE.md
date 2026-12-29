@@ -12,6 +12,8 @@ a test fixture and is not a font. Generation steps are in the comment of `PdfExt
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 
+Copyright 2019 The Almarai Project Authors (https://github.com/JuergenWillrodt/Almarai) (Almarai is embedded in the golden-set PDFs under `Evaluation/Golden/corpus`, same licence text below)
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://scripts.sil.org/OFL

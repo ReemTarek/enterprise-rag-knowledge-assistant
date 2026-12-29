@@ -30,9 +30,11 @@ public sealed class OllamaChatCompletionService(OllamaHttpClient client, OllamaO
                 new OllamaChatOptions(options.NumCtx, request.MaxOutputTokens),
                 options.KeepAliveRequestValue);
 
-            // A chat call can legitimately run for minutes; retrying a timeout would triple the caller's wait.
+            // A chat call can legitimately run for minutes and is never retried (maxAttempts 1): a retry after a late 5xx or a
+            // connection reset would multiply the caller's wait past the reverse proxy's timeout (the worst case of one answer
+            // assumes exactly one chat call, see scripts/nginx-config.test.mjs).
             var response = await client.PostAsync<OllamaChatRequest, OllamaChatResponse>(
-                "api/chat", body, FailureReasonCodes.ChatUnavailable, retryTimeouts: false, ct);
+                "api/chat", body, FailureReasonCodes.ChatUnavailable, retryTimeouts: false, ct, maxAttempts: 1);
 
             if (response.Message?.Content is null)
             {

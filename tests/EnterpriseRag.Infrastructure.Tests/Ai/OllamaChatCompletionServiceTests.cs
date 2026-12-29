@@ -101,14 +101,14 @@ public sealed class OllamaChatCompletionServiceTests
     }
 
     [Fact]
-    public async Task Chat_IOException_IsTransientAndRetried()
+    public async Task Chat_IOException_IsNotRetried()
     {
         var handler = new StubHandler((Func<StubRequest, HttpResponseMessage>)(_ => throw new IOException("connection reset")));
 
         var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(() => Service(handler).CompleteAsync(Request(), CancellationToken.None));
 
         Assert.Equal("chat_unavailable", ex.Code);
-        Assert.Equal(3, handler.Calls);
+        Assert.Equal(1, handler.Calls);
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public sealed class OllamaChatCompletionServiceTests
     [Fact]
     public async Task Chat_SlotIsReleased_WhenCallFails()
     {
-        var handler = new StubHandler(r => r.Number <= 3 ? OllamaTest.Json(500, "{}") : Reply("recovered"));
+        var handler = new StubHandler(r => r.Number <= 1 ? OllamaTest.Json(500, "{}") : Reply("recovered"));
         var service = Service(handler, OllamaTest.Options(o => o.MaxConcurrentChats = 1));
 
         await Assert.ThrowsAsync<DependencyUnavailableException>(() => service.CompleteAsync(Request(), CancellationToken.None));
@@ -215,7 +215,19 @@ public sealed class OllamaChatCompletionServiceTests
         var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(() => Service(handler).CompleteAsync(Request(), CancellationToken.None));
 
         Assert.Equal("chat_unavailable", ex.Code);
-        Assert.Equal(3, handler.Calls);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Chat_ServerError_IsSentOnce()
+    {
+        // A retried multi-minute chat would push one answer past the proxy timeout (see scripts/nginx-config.test.mjs).
+        var handler = new StubHandler(_ => OllamaTest.Json(503, "{}"));
+
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(() => Service(handler).CompleteAsync(Request(), CancellationToken.None));
+
+        Assert.Equal("chat_unavailable", ex.Code);
+        Assert.Equal(1, handler.Calls);
     }
 
     [Fact]

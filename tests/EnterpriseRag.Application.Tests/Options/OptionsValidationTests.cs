@@ -120,7 +120,7 @@ public class OptionsValidationTests
     {
         using var sp = Build(Valid());
         var rag = sp.GetRequiredService<IOptions<RagOptions>>().Value;
-        Assert.Equal((0.50f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
+        Assert.Equal((0.45f, 2000, 3000, 4, 50), (rag.ScoreThreshold, rag.MaxQuestionChars, rag.MaxContextTokens, rag.OverfetchMultiplier, rag.MaxCandidates));
     }
 
     [Theory]
@@ -392,6 +392,10 @@ public class RateLimitOptionsTests
     [InlineData("RateLimit:RefreshPermitsPerMinute", "-5")]
     [InlineData("RateLimit:UploadPermitsPerMinute", "0")]
     [InlineData("RateLimit:UploadPermitsPerMinute", "100001")]
+    [InlineData("RateLimit:AnswerPermitsPerMinute", "0")]
+    [InlineData("RateLimit:WindowSeconds", "0")]
+    [InlineData("RateLimit:WindowSeconds", "-1")]
+    [InlineData("RateLimit:WindowSeconds", "3601")]
     public void RateLimitOptions_OutOfRange_FailsValidation(string key, string value)
     {
         using var sp = Build(new() { [key] = value });

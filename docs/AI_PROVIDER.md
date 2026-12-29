@@ -23,7 +23,7 @@ Decision record: [ADR 0002](ARCHITECTURE_DECISIONS/0002-ollama-provider.md). The
 | `EmbeddingBatchSize` | 16 | ingestion |
 | `QueryPrefix` / `DocumentPrefix` | empty | `nomic-embed-text` needs `search_query: ` / `search_document: ` |
 
-Worst case for one answer: 60 s queue + 2 x 30 s query embedding + 180 s chat = 300 s; nginx `/api/` allows 330 s (a test enforces the relation). Ollama 4xx answers and malformed responses become a 503 problem with `ai_request_rejected` / `ai_response_invalid`, never an echo of the message.
+Worst case for one answer: 60 s queue + 2 x 30 s query embedding + 180 s chat = 300 s (the chat call is never retried, `maxAttempts` 1, so one 180 s attempt is the most it can add; embeddings: 2 attempts of 30 s); nginx `/api/` allows 330 s (a test enforces the relation). Ollama 4xx answers and malformed responses become a 503 problem with `ai_request_rejected` / `ai_response_invalid`, never an echo of the message.
 
 ## VRAM and latency (RTX 5050 Laptop, 8 GB, Ollama 0.40.24)
 
@@ -33,7 +33,7 @@ Real prompt sizes (Ollama `prompt_eval_count`): about 314 tokens of rules plus t
 
 ## Model comparison on the golden set
 
-`bge-m3` hit@5 0.97 versus `nomic-embed-text` 0.81 (cross-language 1.00 versus 0.44). Kept `bge-m3`. Changing the embedding model triggers an automatic rebuild into a new Qdrant collection with downtime for answers (RAG_PIPELINE.md). Full tables: [evaluation results](evaluation/2026-12-phase4-results.md).
+`bge-m3` hit@5 0.97 versus `nomic-embed-text` 0.81 (cross-language 1.00 versus 0.44); single-chunk documents (each of the 12 documents is one chunk at 700/100); the 150/25 stress run is the more telling one. Kept `bge-m3`. Changing the embedding model triggers an automatic rebuild into a new Qdrant collection with downtime for answers (RAG_PIPELINE.md). Full tables: [evaluation results](evaluation/2026-12-phase4-results.md).
 
 ## Not measured
 

@@ -244,7 +244,7 @@ curl -s http://127.0.0.1:5180/api/admin/dependencies -H "Authorization: Bearer <
 ```
 
 Limits, stated plainly: at most 10 questions per user per minute (429 with `Retry-After`), questions up to 2000 characters, an answer is
-capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. Quality was measured once, on a 44-question synthetic smoke set (hit 0.97 with `bge-m3`; the model cited correctly in 34 of 35 replies; two Arabic unanswerable questions got a cited "no information" reply): see [docs/evaluation/2026-12-phase4-results.md](docs/evaluation/2026-12-phase4-results.md). It is not a benchmark of your documents.
+capped at 700 tokens, and "insufficient information" (HTTP 200, `insufficientInformation: true`) is a normal outcome. Quality was measured once, on a 44-question synthetic smoke set (hit@5 0.97 with `bge-m3`, on single-chunk documents (each of the 12 documents is one chunk at 700/100; the 150/25 stress run is the more telling one); the model's reply carried a valid citation marker in 34 of 35 replies, two of those being cited non-answers: Arabic unanswerable questions that got a "no information" reply with a `[1]`): see [docs/evaluation/2026-12-phase4-results.md](docs/evaluation/2026-12-phase4-results.md). It is not a benchmark of your documents.
 
 Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Development).
 
@@ -307,7 +307,7 @@ The API reads configuration from `appsettings.json`, environment variables (`Sec
 | `RateLimit__LoginPermitsPerMinute`, `RateLimit__RefreshPermitsPerMinute` | no | 10, 30 | per client IP; keep the defaults outside tests |
 | `ForwardedHeaders__Enabled`, `ForwardedHeaders__KnownNetworks__N` | no | disabled | trust `X-Forwarded-For` from the listed proxy networks; Compose enables it for nginx |
 | `ASPNETCORE_ENVIRONMENT`, `ASPNETCORE_URLS` | no | Production | Swagger only in Development |
-| `Ai__Ollama__*`, `Rag__*` | no | in `appsettings.json` | Ollama URL, models, timeouts, queue; chunking, `Rag__ScoreThreshold` (0.50, measured), context budget. Reference: [AI_PROVIDER.md](docs/AI_PROVIDER.md), [RAG_PIPELINE.md](docs/RAG_PIPELINE.md) |
+| `Ai__Ollama__*`, `Rag__*` | no | in `appsettings.json` | Ollama URL, models, timeouts, queue; chunking, `Rag__ScoreThreshold` (0.45; 0.50 evaluated as a stricter option, re-tune per corpus), context budget. Reference: [AI_PROVIDER.md](docs/AI_PROVIDER.md), [RAG_PIPELINE.md](docs/RAG_PIPELINE.md) |
 
 Compose variables (`.env`, template [`.env.example`](.env.example)):
 
@@ -416,8 +416,8 @@ Conventions used so far in this repository (not formal rules; the maintainer may
 [Architecture](docs/ARCHITECTURE.md) | [Domain model](docs/DOMAIN_MODEL.md) | [Database](docs/DATABASE_DESIGN.md) |
 [API](docs/API_DESIGN.md) | [Security](docs/SECURITY.md) | [Infrastructure and deployment](docs/INFRASTRUCTURE.md) |
 [Frontend and E2E](docs/FRONTEND.md) | [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) | [Progress](docs/PROJECT_PROGRESS.md) |
-[RAG pipeline](docs/RAG_PIPELINE.md) | [AI provider](docs/AI_PROVIDER.md) | [Evaluation results](docs/evaluation/2026-12-phase4-results.md) | [ADRs](docs/ARCHITECTURE_DECISIONS/)
+[RAG pipeline](docs/RAG_PIPELINE.md) | [AI provider](docs/AI_PROVIDER.md) | [Evaluation results](docs/evaluation/2026-12-phase4-results.md) | [ADRs](docs/ARCHITECTURE_DECISIONS/) | [Third-party notices](docs/THIRD_PARTY.md)
 
 ## License
 
-There is no license file yet; ask the author before reusing the code.
+There is no license file yet; ask the author before reusing the code. Third-party components and their licences: [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).

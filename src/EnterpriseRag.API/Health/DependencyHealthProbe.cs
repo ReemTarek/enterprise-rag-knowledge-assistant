@@ -3,8 +3,8 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace EnterpriseRag.API.Health;
 
 /// <summary>
-/// Runs the checks tagged <c>dependencies</c> (Ollama, Qdrant) for the anonymous <c>/health/dependencies</c> endpoint. Every probe
-/// makes outbound calls, so the report is cached for <c>Health:DependenciesCacheSeconds</c> (default 5): an anonymous caller cannot turn
+/// Runs the checks tagged <c>dependencies</c> (Ollama, Qdrant) for the admin-only <c>GET /api/admin/dependencies</c> endpoint. Every probe
+/// makes outbound calls, so the report is cached for <c>Health:DependenciesCacheSeconds</c> (default 5): repeated calls cannot turn
 /// the endpoint into a request amplifier against the Ollama host. Concurrent callers share one run.
 /// </summary>
 public sealed class DependencyHealthProbe(HealthCheckService health, TimeProvider clock, IConfiguration configuration)

@@ -2,7 +2,7 @@ namespace EnterpriseRag.Infrastructure;
 
 /// <summary>
 /// Stable machine codes of the dependency health checks. A check puts exactly one of them in <c>HealthCheckResult.Data["code"]</c>;
-/// <c>/health/dependencies</c> returns that code (and the check name and status) and nothing else, so no host, URL, model name or
+/// <c>GET /api/admin/dependencies</c> returns that code (and the check name and status) and nothing else, so no host, URL, model name or
 /// exception text can leak through a probe.
 /// </summary>
 public static class HealthCodes

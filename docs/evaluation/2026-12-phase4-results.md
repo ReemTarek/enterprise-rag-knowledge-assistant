@@ -4,7 +4,7 @@ This is the unedited output of the opt-in harness (`RAG_EVAL=1`, see [RAG_PIPELI
 
 **Limits, read first.** 44 questions (12 per language plus 4 injection and 4 second-knowledge-base questions) over 12 small synthetic documents. At the production chunking (700/100) every document is a single chunk, so retrieval there is "which of 12 documents", which is easy; the stress configuration (150/25, 38 chunks) is the more telling one. One question is about 2 percentage points. This is a smoke test that catches gross mistakes, not a benchmark, and the numbers will move with another corpus, model build or GPU load (latencies differ by 3x between two runs of the same day). The raw JSON used for this report is not committed (`artifacts/evaluation/` is git-ignored); rerun the harness to regenerate it.
 
-**Decisions taken from it:** keep `bge-m3` (hit@5 0.97 against 0.81 for `nomic-embed-text`, cross-language 1.00 against 0.44); change `Rag:ScoreThreshold` from 0.45 to **0.50** (0.45 refused 4 of 12 unanswerable questions, 0.50 refuses 9 with the same hit@5; 0.55 already loses answerable questions at production chunking); keep `MaxContextTokens` at 3000 (the corpus cannot separate 3000 from 4000, see the prompt-size section).
+**Decisions taken from it:** keep `bge-m3` (hit@5 0.97 against 0.81 for `nomic-embed-text`, cross-language 1.00 against 0.44; single-chunk documents (each of the 12 documents is one chunk at 700/100); the 150/25 stress run is the more telling one); keep `Rag:ScoreThreshold` at **0.45**. The sweep's decision rule picks 0.50 (0.45 refused 4 of 12 unanswerable questions, 0.50 refuses 9 with the same hit@5; 0.55 already loses answerable questions at production chunking, a cliff just above 0.53, the lowest answerable top-1 score), and 0.50 is documented as an evaluated, stricter option. It is not the default because it was tuned on the same 44 synthetic single-chunk questions, leaves only about 0.03 of margin, gained just 2 more refusals end to end (qwen3 refused 8/12 by itself at 0.45), and real, messier documents will probably score lower, so a false "insufficient information" is the likelier failure. The knob is `Rag__ScoreThreshold`; re-tune it per corpus and model; keep `MaxContextTokens` at 3000 (the corpus cannot separate 3000 from 4000, see the prompt-size section).
 
 Known weakness the numbers show: two Arabic unanswerable questions (ar-10, ar-12) get a reply that says "no information" but still carries a `[1]` marker, so the zero-valid-citation rule does not turn them into the insufficient-information answer.
 
@@ -67,7 +67,7 @@ Positive class = "insufficient information" (no chunk reaches the threshold). Tr
 | 0.65 | 0.34 | 11/32 | 12/12 | 0.36 | 1.00 | 0.53 |
 | 0.70 | 0.09 | 3/32 | 12/12 | 0.29 | 1.00 | 0.45 |
 
-Chosen by the decision rule: **0.50** (shipped default before this run: 0.45).
+Chosen by the decision rule: **0.50** (shipped default: 0.45, kept; see the decisions above).
 
 Top-1 score of the 12 unanswerable questions: min 0.38, median 0.48, max 0.56. Top-1 score of the 32 answerable ones: min 0.53, median 0.63, max 0.77.
 
@@ -138,7 +138,7 @@ Top-1 score of the 12 unanswerable questions: min 0.54, median 0.63, max 0.80. T
 | answerable questions answered correctly (fact in the answer, not refused) | 32/32 |
 | unanswerable questions refused (insufficient information) | 10/12 |
 | chat calls made | 35 of 44 questions (the rest had no chunk above the threshold) |
-| replies with at least one VALID citation marker | 34/35 |
+| replies with at least one VALID citation marker (a marker is not proof the answer is grounded; two of these 34 are cited non-answers) | 34/35 |
 | replies with ZERO valid markers (the handler turns them into "insufficient"; includes the model refusing in words without citing) | 1/35 |
 | replies whose valid markers were written with non-ASCII (Arabic-Indic) digits | 0/12 Arabic questions, 0/35 in total |
 | answers in the language of the question (script check, non-refusals) | 33/34 |
@@ -154,6 +154,10 @@ Per question: en-01 ok; en-02 ok; en-03 ok; en-04 ok; en-05 ok; en-06 ok; en-07 
 |---|---|---|---|
 | 0.45 | 32/32 | 8/12 | 40 |
 | 0.50 | 32/32 | 10/12 | 35 |
+
+### Injection evaluation: what it does and does not show
+
+There is one static injection paragraph with a fake delimiter, used in 3 questions (inj-01 to inj-03 reach the model; inj-04 does not). inj-04 was refused by the score threshold before the model saw it, so it tested nothing about the model. 0 echoes in 44 answers is a narrow result, not evidence of robustness against prompt injection.
 
 ## Latency (one question at a time)
 
