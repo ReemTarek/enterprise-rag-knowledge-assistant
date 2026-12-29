@@ -4,10 +4,7 @@ A self-hosted knowledge platform for organizations, built as a modular monolith 
 The long-term goal is a retrieval-augmented-generation assistant that answers questions from an organization's own
 documents with source citations, using local models (Ollama) so that no data leaves the machine.
 
-**Today the application is the secure foundation, not yet the assistant.** You can sign in, manage users (admins) and
-create and share knowledge bases with role-based access, in English, German and Arabic (right-to-left). There is **no
-document upload, no search, no chat and no AI yet**: those are planned phases (see the status table). Ollama is not
-needed to run anything that exists today.
+**Today the backend is a working assistant, but there is no chat screen yet.** You can sign in, manage users (admins), create and share knowledge bases with role-based access, upload documents (PDF, DOCX, TXT) and let the Worker index them, in English, German and Arabic (right-to-left). Questions are asked through the API (`POST /api/knowledge-bases/{id}/answer`, see "Manual testing"); the Angular chat UI is planned for Phase 5. Answers need a local Ollama with `bge-m3` and `qwen3:8b`; everything else runs without it, but indexing and answering do not.
 
 ## Status
 
@@ -18,7 +15,7 @@ needed to run anything that exists today.
 | 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done, merged to `main` |
 | Containerization | Docker images and a one-command local deployment, CI smoke test, this documentation | Done on `feature/containerization` |
 | 3 | Documents: upload, storage, versions, lifecycle | In progress on `phase-3-documents` (fonts/CSP work done; not merged) |
-| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), evaluation | In progress on `phase-4-rag` (answer endpoint done; evaluation pending; not merged) |
+| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), golden-set evaluation, access matrix on real SQL and Qdrant | Implemented on `phase-4-rag` (evaluation measured on a 44-question smoke set; not merged) |
 | 5+ | Chat UI, production hardening | Planned |
 
 Details, commit lists and known issues: [docs/PROJECT_PROGRESS.md](docs/PROJECT_PROGRESS.md) and
@@ -264,6 +261,8 @@ Endpoint reference: [docs/API_DESIGN.md](docs/API_DESIGN.md) (or Swagger in Deve
 | Frontend build | `npm run build` then `npm run check:build-csp` | production build; fails if the output needs inline scripts or third-party origins | Node | under 10 s (warm cache) |
 | End-to-end (Playwright) | in `frontend/enterprise-rag-web`: shell 1 `npm run e2e:stack`, shell 2 `npm run e2e` | real browser against SQL Server + API + Angular dev server: auth, session, KBs, members, documents (upload, download, versions, rejections, roles, drag and drop, RTL, axe), admin, i18n/RTL, accessibility, CSP; 89 tests in 3 projects | Docker, .NET, `npm ci`, once `npx playwright install chromium` | about 2 min plus stack start |
 | Deployed smoke | `node scripts/deploy-local.mjs up` then `node scripts/deploy-local.mjs smoke` | the containerized stack through nginx with production settings and strict CSP | Docker, Node, `npm ci` in the frontend, Chromium | about 6 s plus `up` |
+| Nginx proxy config | in `frontend/enterprise-rag-web`: `npm run test:nginx` (also part of `npm run lint`) | the `/api/` proxy timeout exceeds the API worst case (queue + embedding + chat) | Node | seconds |
+| RAG evaluation (opt-in) | `RAG_EVAL=1 dotnet test tests/EnterpriseRag.Infrastructure.Tests -c Release --filter "Category=Evaluation"` | golden set of 44 questions through the real pipeline (real SQL Server, Qdrant, Ollama); skipped without `RAG_EVAL=1` or Ollama; never run in CI | Docker, Ollama with `bge-m3`, `nomic-embed-text`, `qwen3:8b` | several minutes |
 
 Useful variants:
 
@@ -285,7 +284,7 @@ smoke test changes the seeded admin password once per stack lifetime and is docu
 
 | Job | What it does |
 |---|---|
-| `build-test` | `dotnet restore`, `dotnet build -c Release`, `dotnet test -c Release` (all backend suites, Testcontainers) |
+| `build-test` | `dotnet restore`, `dotnet build -c Release`, `dotnet test -c Release` (all backend suites, Testcontainers, `-m:1`: one test project at a time; SQL Server and Qdrant images pre-pulled) |
 | `frontend` | `npm ci`, `npm run lint`, `npm run test:ci`, `npm run build`, `npm run check:build-csp` (Node 24) |
 | `e2e` | SQL Server service container, migrations, API in Release, Playwright suite; needs `build-test` and `frontend` |
 | `container-smoke` | generates `.env`, builds the images, starts the Compose stack, runs the deployed smoke test, checks that no secret appears in the container logs, then resets; needs `build-test` and `frontend` |
@@ -310,7 +309,7 @@ The API reads configuration from `appsettings.json`, environment variables (`Sec
 | `RateLimit__LoginPermitsPerMinute`, `RateLimit__RefreshPermitsPerMinute` | no | 10, 30 | per client IP; keep the defaults outside tests |
 | `ForwardedHeaders__Enabled`, `ForwardedHeaders__KnownNetworks__N` | no | disabled | trust `X-Forwarded-For` from the listed proxy networks; Compose enables it for nginx |
 | `ASPNETCORE_ENVIRONMENT`, `ASPNETCORE_URLS` | no | Production | Swagger only in Development |
-| `Ai__*`, `Rag__*` | no | in `appsettings.json` | placeholders for later phases (Ollama URL and models, chunking); not used yet |
+| `Ai__Ollama__*`, `Rag__*` | no | in `appsettings.json` | Ollama URL, models, timeouts, queue; chunking, `Rag__ScoreThreshold` (0.50, measured), context budget. Reference: [AI_PROVIDER.md](docs/AI_PROVIDER.md), [RAG_PIPELINE.md](docs/RAG_PIPELINE.md) |
 
 Compose variables (`.env`, template [`.env.example`](.env.example)):
 
@@ -419,7 +418,7 @@ Conventions used so far in this repository (not formal rules; the maintainer may
 [Architecture](docs/ARCHITECTURE.md) | [Domain model](docs/DOMAIN_MODEL.md) | [Database](docs/DATABASE_DESIGN.md) |
 [API](docs/API_DESIGN.md) | [Security](docs/SECURITY.md) | [Infrastructure and deployment](docs/INFRASTRUCTURE.md) |
 [Frontend and E2E](docs/FRONTEND.md) | [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) | [Progress](docs/PROJECT_PROGRESS.md) |
-[ADRs](docs/ARCHITECTURE_DECISIONS/)
+[RAG pipeline](docs/RAG_PIPELINE.md) | [AI provider](docs/AI_PROVIDER.md) | [Evaluation results](docs/evaluation/2026-12-phase4-results.md) | [ADRs](docs/ARCHITECTURE_DECISIONS/)
 
 ## License
 

@@ -1,6 +1,6 @@
 # ADR 0002: Ollama as AI provider
 
-Status: Accepted (2026-12-20). Final retrieval numbers from the golden set are added in Phase 4 Task 10.
+Status: Accepted (2026-12-20); final golden-set numbers added 2026-12-29 (Phase 4 Task 10).
 
 ## Context
 The system needs local, cost-free chat completion and embeddings during development, behind provider-neutral ports.
@@ -44,7 +44,11 @@ Set (reconstructed; the original 2026-12-20 eight-sentence set was not stored): 
 | `nomic-embed-text` (with `search_query:`/`search_document:`) | -0.044 | -0.332 | -0.145 | all three mis-ranked cross-language |
 | `nomic-embed-text` (no prefixes) | -0.040 | -0.425 | -0.144 | all three mis-ranked cross-language |
 
-This is a small, strict check (it includes cross-language matches); it is a sanity result, not a quality benchmark. The golden-set comparison (Task 10) replaces it.
+This is a small, strict check (it includes cross-language matches); it is a sanity result, not a quality benchmark. The golden-set comparison below replaces it.
+
+### Golden-set comparison (2026-12-29)
+
+44 questions in ar/de/en over 12 synthetic documents (a smoke test, not a benchmark; full tables in [the results](../evaluation/2026-12-phase4-results.md)). Production chunking, answerable questions (n = 32), hit: `bge-m3` 0.97 (ar 0.90, de 1.00, en 1.00, cross-language 1.00, MRR 0.97) against `nomic-embed-text` 0.81 (ar 0.70, cross-language 0.44, MRR 0.66). `bge-m3` stays. With 150-token chunks (38 chunks) `bge-m3` reaches hit 1.00 and `nomic-embed-text` 0.72. The score threshold moved from the initial 0.45 to 0.50 (refuses 9 of 12 unanswerable questions instead of 4, hit unchanged; 0.55 begins to lose answerable questions); the margin to the lowest answerable top-1 score (0.53) is only about 0.03, so the value must be re-measured after any model or chunking change. `qwen3:8b` with `num_ctx` 6144 answered all 32 answerable questions and refused 10 of 12 unanswerable ones; real prompts were at most 2.4 k tokens.
 
 ## Consequences
 - Changing the embedding model or its dimension changes the vector space, so it requires a new Qdrant collection (one collection per model and dimension), re-embedding all chunks and a switch-over; a collection never holds two models.

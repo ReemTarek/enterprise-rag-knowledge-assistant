@@ -71,3 +71,7 @@ so a higher role includes the rights of lower ones. The authorization rule lives
 
 ## Indexing lifecycle (Phase 4 Task 6)
 `DocumentVersion`: Uploaded -> Processing (`BeginProcessing`, increments `ProcessingAttempts`, clears error/warning/next attempt) -> Indexed (`CompleteIndexing`: configuration id, chunk count, optional `WarningCode`) or Failed (`FailProcessing(code, nextAttemptAt)`; a null next attempt is final). A Failed version without a stored hash cannot be reprocessed. `Document.StartProcessing/TouchProcessing/MarkVersionIndexed/FailProcessing` drive it; `IndexedVersionId` only moves forward (`MarkVersionIndexed` returns the previous pointer, or null when the pointer did not move, i.e. the run was superseded by a newer indexed version).
+
+## Retrieval and answers (Phase 4 Tasks 8-10)
+
+No new entities. Answers are computed, not stored: `AnswerDto` (text, citations of chunk id, document id, version id, ordinal, page, score) exists only in the response. A hit is usable only when SQL says the document is live, `Document.IndexedVersionId` equals the hit's version and that version is `Indexed`; this rule, not Qdrant, is the access and freshness authority (tested against real SQL and real Qdrant in `RetrievalAccessMatrixTests`).
