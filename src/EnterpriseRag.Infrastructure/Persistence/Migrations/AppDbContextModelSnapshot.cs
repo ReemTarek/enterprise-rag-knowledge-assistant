@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20270101170106_AddConversations";
+    public override string LastMigrationId => "20270101174612_ChatMessageNonCompleteHasNoText";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -114,7 +114,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("ConversationId", "CreatedAt");
 
-                b.ToTable("ChatMessages");
+                b.ToTable("ChatMessages", t =>
+                    {
+                        t.HasCheckConstraint("CK_ChatMessages_NonComplete_HasNoText", "[Status] = 'Complete' OR [Content] = N''");
+                    });
             });
 
         modelBuilder.Entity("EnterpriseRag.Domain.Conversations.Conversation", b =>

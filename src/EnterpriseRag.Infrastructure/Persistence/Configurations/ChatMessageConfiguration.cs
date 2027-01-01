@@ -6,9 +6,13 @@ namespace EnterpriseRag.Infrastructure.Persistence.Configurations;
 
 public sealed class ChatMessageConfiguration : IEntityTypeConfiguration<ChatMessage>
 {
+    public const string NonCompleteHoldsNoTextConstraint = "CK_ChatMessages_NonComplete_HasNoText";
+
     public void Configure(EntityTypeBuilder<ChatMessage> builder)
     {
-        builder.ToTable("ChatMessages");
+        // A Cancelled or Failed answer holds no text (half-streamed, unvalidated model output must never reach history): the database
+        // refuses it too, not only the domain factories.
+        builder.ToTable("ChatMessages", t => t.HasCheckConstraint(NonCompleteHoldsNoTextConstraint, "[Status] = 'Complete' OR [Content] = N''"));
         builder.HasKey(m => m.Id);
         builder.Property(m => m.Id).ValueGeneratedNever();
 

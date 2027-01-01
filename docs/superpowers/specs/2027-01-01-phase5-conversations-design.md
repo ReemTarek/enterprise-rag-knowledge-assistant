@@ -125,14 +125,19 @@ user who is not entitled to it, and that now includes the saved history.
   conversation** (a second send gets 409 `conversation_busy`) and at most 2 streams per user at once (the two GPU
   slots; beyond that 429 `too_many_streams`), enforced in process (the API is a single process in this
   deployment, the same assumption Phase 4 makes for the Worker). The 100-conversation cap is checked at create
-  time and may be overshot by one under a perfectly simultaneous double create; that is accepted.
+  time, serialised per (user, knowledge base) by a SQL Server application lock held in a transaction, so parallel
+  creates cannot exceed it.
 - Conversation titles are user content (derived from the first question): never logged, never in audit entries;
   purged with the conversation.
 
 **Access.** A conversation is visible to its owner only. Not other members, not the knowledge base Owner, not
-administrators. Every route checks membership of the knowledge base through `IAccessPolicy` first (same 404 for
-non-member, missing and soft-deleted), then ownership (a conversation of someone else, or of another knowledge base,
-is the same 404; handlers filter on both `KnowledgeBaseId` and `OwnerUserId`). A former member gets 404 for the
+administrators. Every route checks membership of the knowledge base through `IAccessPolicy` first, then ownership.
+The two 404 bodies are deliberately different and consistent with Phase 4: a non-member, a removed member, an admin
+who is not a member, and a soft-deleted or missing knowledge base get "Knowledge base not found." for **any**
+conversation id (their own old one and an unknown one alike, so a removed member cannot tell whether their old rows
+still exist); a member gets "Conversation not found." for a conversation that is missing, someone else's, or in
+another knowledge base (handlers filter on both `KnowledgeBaseId` and `OwnerUserId`). The order (policy before the
+row lookup) is part of the contract and pinned by tests. A former member gets 404 for the
 whole conversation list and every conversation; the rows are kept and become readable again only if the person is
 re-added. A soft-deleted knowledge base is 404 for everyone. **Retention:** the existing purge job already removes the
 documents of knowledge bases soft-deleted past the grace window (60 minutes by default) but never deletes the

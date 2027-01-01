@@ -85,6 +85,36 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     // Purge only: bypasses the soft-delete filter.
     IQueryable<Document> IAppDbContext.AllDocuments => Documents.IgnoreQueryFilters().Include(d => d.Versions);
 
+    // sp_getapplock with an owner of Transaction: the lock lives exactly as long as the transaction (commit, rollback and a dropped
+    // connection all release it). A waiter gives up after LockWaitMilliseconds with a retryable dependency error instead of hanging.
+    private const int LockWaitMilliseconds = 10_000;
+
+    async Task<T> IAppDbContext.RunSerializedAsync<T>(string lockKey, Func<CancellationToken, Task<T>> work, CancellationToken ct)
+    {
+        try
+        {
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            var result = new SqlParameter("@result", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
+            await Database.ExecuteSqlRawAsync(
+                "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = @timeout",
+                [result, new SqlParameter("@resource", lockKey), new SqlParameter("@timeout", LockWaitMilliseconds)],
+                ct);
+            if ((int)result.Value < 0)
+            {
+                throw new DependencyUnavailableException(FailureReasonCodes.DatabaseUnavailable); // timed out, deadlock victim or cancelled
+            }
+
+            var value = await work(ct);
+            await transaction.CommitAsync(ct);
+            return value;
+        }
+        catch (Exception ex) when (DatabaseFailures.IsDatabaseFailure(ex))
+        {
+            ChangeTracker.Clear();
+            throw DatabaseFailures.ToDependencyUnavailable(ex);
+        }
+    }
+
     void IAppDbContext.Add<T>(T entity) => Set<T>().Add(entity);
 
     void IAppDbContext.Remove<T>(T entity) => Set<T>().Remove(entity);

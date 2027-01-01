@@ -99,7 +99,7 @@ public sealed class ConversationAccessMatrixTests
                 break;
             case Outcome.NotFound:
                 var notFound = await Assert.ThrowsAsync<NotFoundException>(call);
-                Assert.Contains("not found", notFound.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(ExpectedNotFoundMessage(route, persona), notFound.Message);
                 break;
             default:
                 await Assert.ThrowsAsync<AccessDeniedException>(call);
@@ -116,6 +116,79 @@ public sealed class ConversationAccessMatrixTests
         }
 
         _ = actor;
+    }
+
+    /// <summary>
+    /// Policy first: whoever cannot see the knowledge base gets the knowledge base message for ANY conversation id; a member who is not the
+    /// author gets the conversation message. Both are pinned so a lookup-first implementation (which would answer a removed member with
+    /// "Conversation not found." for unknown ids only) cannot pass.
+    /// </summary>
+    private static string ExpectedNotFoundMessage(string route, Persona persona) =>
+        persona is Persona.RemovedMember or Persona.NonMember or Persona.SoftDeletedKb or Persona.AdminNonMember
+            ? NotFoundException.KnowledgeBase
+            : NotFoundException.Conversation;
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("rename")]
+    [InlineData("delete")]
+    [InlineData("messages")]
+    public async Task RemovedMember_GetsTheSameMessage_ForTheirOwnConversationAndForAnUnknownId(string route)
+    {
+        var f = new ConversationFixture();
+        f.AddQuestion(f.Conv);
+        await ArrangeAsync(f, Persona.RemovedMember);
+
+        var own = await Assert.ThrowsAsync<NotFoundException>(() => Call(f, route, f.Conv.Id));
+        var unknown = await Assert.ThrowsAsync<NotFoundException>(() => Call(f, route, Guid.NewGuid()));
+
+        Assert.Equal(NotFoundException.KnowledgeBase, own.Message);
+        Assert.Equal(own.Message, unknown.Message);
+    }
+
+    [Theory]
+    [InlineData(Persona.NonMember)]
+    [InlineData(Persona.AdminNonMember)]
+    [InlineData(Persona.SoftDeletedKb)]
+    public async Task OutsideTheKnowledgeBase_UnknownAndExistingConversationIds_GiveTheKnowledgeBaseMessage(Persona persona)
+    {
+        var f = new ConversationFixture();
+        await ArrangeAsync(f, persona);
+
+        foreach (var id in new[] { f.Conv.Id, Guid.NewGuid() })
+        {
+            var ex = await Assert.ThrowsAsync<NotFoundException>(() => Call(f, "get", id));
+            Assert.Equal(NotFoundException.KnowledgeBase, ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task Member_GetsTheConversationMessage_ForAnUnknownIdAndForSomeoneElsesConversation()
+    {
+        var f = new ConversationFixture();
+        await ArrangeAsync(f, Persona.OtherViewer);
+
+        foreach (var id in new[] { f.Conv.Id, Guid.NewGuid() })
+        {
+            var ex = await Assert.ThrowsAsync<NotFoundException>(() => Call(f, "get", id));
+            Assert.Equal(NotFoundException.Conversation, ex.Message);
+        }
+    }
+
+    private static async Task<object> Call(ConversationFixture f, string route, Guid id)
+    {
+        switch (route)
+        {
+            case "get":
+                return await f.H.GetConversation().HandleAsync(new GetConversationQuery(f.Kb.Id, id), CancellationToken.None);
+            case "rename":
+                return await f.H.RenameConversation().HandleAsync(new RenameConversationCommand(f.Kb.Id, id, "Renamed"), CancellationToken.None);
+            case "delete":
+                await f.H.DeleteConversation().HandleAsync(new DeleteConversationCommand(f.Kb.Id, id), CancellationToken.None);
+                return new object();
+            default:
+                return await f.H.ListMessages().HandleAsync(new ListMessagesQuery(f.Kb.Id, id, 1, 20), CancellationToken.None);
+        }
     }
 
     private static Task<User> ArrangeAsync(ConversationFixture f, Persona persona)

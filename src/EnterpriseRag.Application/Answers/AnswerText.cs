@@ -26,20 +26,50 @@ public static class AnswerText
         @"(?<space>[ \t]*)\[\s*(?<nums>" + Digit + "+(?:\\s*[,;،]\\s*" + Digit + @"+)*)\s*\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
-    /// True when the reply, ignoring leading whitespace, is the sentinel as a whole word: <c>NO_ANSWER</c> (ordinal, case-sensitive) followed by
-    /// the end of the text or by a character that is not a letter, digit or underscore. <c>NO_ANSWER: ...</c> and <c>NO_ANSWER [1]</c> count;
-    /// <c>no_answer</c> and <c>NO_ANSWERING</c> do not.
+    /// True when the reply, ignoring leading whitespace and invisible marks (see <see cref="TrimIgnorable"/>), is the sentinel as a whole word:
+    /// <c>NO_ANSWER</c> (ordinal, case-sensitive) followed by the end of the text or by a character that does not continue a word (a letter,
+    /// digit, underscore or combining mark does). <c>NO_ANSWER: ...</c>, <c>NO_ANSWER [1]</c> and <c>NO_ANSWER</c> followed by an emoji or
+    /// punctuation count; <c>no_answer</c>, <c>NO_ANSWERING</c> and <c>NO_ANSWER</c> followed by a combining mark do not.
     /// </summary>
     public static bool IsNoAnswer(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        return StartsWithSentinel(reply.AsSpan().TrimStart());
+        return StartsWithSentinel(TrimIgnorable(reply.AsSpan()));
+    }
+
+    /// <summary>
+    /// Leading characters that do not count as the start of the reply: whitespace plus the invisible marks a model or a transport may put in
+    /// front of text, U+200B zero-width space, U+FEFF byte order mark / zero-width no-break space, U+200E and U+200F left-to-right and
+    /// right-to-left marks (.NET does not treat these as white space). Shared by <see cref="IsNoAnswer"/> and the stream hold-back.
+    /// </summary>
+    internal static ReadOnlySpan<char> TrimIgnorable(ReadOnlySpan<char> text)
+    {
+        var start = 0;
+        while (start < text.Length && (char.IsWhiteSpace(text[start]) || text[start] is '\u200B' or '\uFEFF' or '\u200E' or '\u200F'))
+        {
+            start++;
+        }
+
+        return text[start..];
     }
 
     /// <summary>The whole-word rule of <see cref="IsNoAnswer"/> for text already trimmed at the start (shared with the stream hold-back).</summary>
     internal static bool StartsWithSentinel(ReadOnlySpan<char> trimmed) =>
         trimmed.StartsWith(Sentinel, StringComparison.Ordinal)
-        && (trimmed.Length == Sentinel.Length || !(char.IsLetterOrDigit(trimmed[Sentinel.Length]) || trimmed[Sentinel.Length] == '_'));
+        && (trimmed.Length == Sentinel.Length || !ContinuesAWord(trimmed[Sentinel.Length..]));
+
+    /// <summary>True when the first character (a whole code point, so an astral letter counts) is a letter, digit, underscore or combining mark.</summary>
+    internal static bool ContinuesAWord(ReadOnlySpan<char> text)
+    {
+        if (!System.Text.Rune.TryGetRuneAt(text.ToString(), 0, out var rune))
+        {
+            return false; // a lone surrogate is no letter
+        }
+
+        return System.Text.Rune.IsLetterOrDigit(rune)
+               || rune.Value == '_'
+               || System.Text.Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
 
     /// <summary>
     /// The sentinel gives the insufficient-information answer in the question's language (whatever else, even a valid marker, follows it).

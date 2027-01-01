@@ -41,7 +41,7 @@ public sealed class SentinelHoldBack
 
         _buffer.Append(piece);
         var text = _buffer.ToString();
-        var trimmed = text.AsSpan().TrimStart();
+        var trimmed = AnswerText.TrimIgnorable(text.AsSpan());
         if (trimmed.IsEmpty)
         {
             return Pending();
@@ -52,6 +52,11 @@ public sealed class SentinelHoldBack
             if (trimmed.Length == AnswerText.Sentinel.Length)
             {
                 return Pending(); // the next character decides: NO_ANSWER: ... is the sentinel, NO_ANSWERING is an ordinary word
+            }
+
+            if (char.IsHighSurrogate(trimmed[^1]))
+            {
+                return Pending(); // half of a code point follows the sentinel: the other half decides whether a letter continues the word
             }
 
             if (AnswerText.StartsWithSentinel(trimmed))
@@ -84,7 +89,7 @@ public sealed class SentinelHoldBack
         }
 
         var text = _buffer.ToString();
-        if (AnswerText.StartsWithSentinel(text.AsSpan().TrimStart()))
+        if (AnswerText.StartsWithSentinel(AnswerText.TrimIgnorable(text.AsSpan())))
         {
             _decided = HoldBackKind.Sentinel; // exactly NO_ANSWER, then the end of the stream
             _buffer.Clear();

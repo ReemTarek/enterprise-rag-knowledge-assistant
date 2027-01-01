@@ -3,6 +3,7 @@ using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.Security;
 using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Documents;
+using EnterpriseRag.Domain.Indexing;
 using EnterpriseRag.Domain.KnowledgeBases;
 
 namespace EnterpriseRag.Application.Tests.Conversations;
@@ -142,6 +143,31 @@ public sealed class MessageHistoryTests : ConversationFixture
         var after = OnlySource(await ReadAsync());
         Assert.Null(after.Heading);
         Assert.True(after.Available); // the document is still there; only the heading row is gone
+    }
+
+    [Fact]
+    public async Task Messages_CitationHeading_UsesOnlyTheActiveIndexConfiguration_EvenWithDuplicateVersionAndChunkKeys()
+    {
+        var (doc, _) = await CitedAnswerAsync(chunkIndex: 5);
+        var version = doc.Versions.Single();
+        await AddChunkRowAsync(doc, version.Id, 5, "Active heading"); // also makes sure the Active configuration exists
+        var active = await Indexes().GetActiveAsync(Ct);
+        var retired = IndexConfiguration.Create("old-model", 8, 100, 10, IndexConfigurationStatus.Building, H.Clock.UtcNow);
+        retired.Retire();
+        var building = IndexConfiguration.Create("new-model", 8, 200, 20, IndexConfigurationStatus.Building, H.Clock.UtcNow);
+        H.Db.Add(retired);
+        H.Db.Add(building);
+        // The same (version, chunk) under the other configurations, added AFTER the active row so that "last row wins" and "first row wins" both differ from it.
+        H.Db.Add(DocumentChunk.Create(doc.KnowledgeBaseId, doc.Id, version.Id, retired.Id, 5, 10, null, null, "Retired heading", new string('b', 64)));
+        H.Db.Add(DocumentChunk.Create(doc.KnowledgeBaseId, doc.Id, version.Id, building.Id, 5, 10, null, null, "Building heading", new string('c', 64)));
+        await H.Db.SaveChangesAsync(Ct);
+        Assert.NotEqual(active.Id, building.Id);
+
+        Assert.Equal("Active heading", OnlySource(await ReadAsync()).Heading);
+
+        // A chunk that exists only under a non-active configuration gives no heading at all.
+        await H.Db.RemoveChunksOfVersionAsync(version.Id, active.Id, Ct);
+        Assert.Null(OnlySource(await ReadAsync()).Heading);
     }
 
     [Fact]

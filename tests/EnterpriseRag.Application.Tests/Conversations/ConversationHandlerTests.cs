@@ -43,6 +43,36 @@ public sealed class ConversationHandlerTests : ConversationFixture
     }
 
     [Fact]
+    public async Task Create_CountsAndInsertsUnderAPerUserAndKnowledgeBaseLock()
+    {
+        var handler = H.CreateConversation();
+        await handler.HandleAsync(new CreateConversationCommand(Kb.Id), Ct);
+        var otherKb = H.AddKnowledgeBase("Second", Owner.Id);
+        otherKb.AddMember(Author.Id, KnowledgeBaseRole.Viewer);
+        await handler.HandleAsync(new CreateConversationCommand(otherKb.Id), Ct);
+        H.SignInAs(AddMember(Kb, "other@example.com", KnowledgeBaseRole.Viewer));
+        await handler.HandleAsync(new CreateConversationCommand(Kb.Id), Ct);
+
+        var keys = H.Db.SerializedKeys;
+        Assert.Equal(3, keys.Count);
+        Assert.Equal(3, keys.Distinct().Count()); // another knowledge base or another user never waits on this one
+        Assert.All(keys, k => Assert.DoesNotContain("@", k, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Create_AtTheLimit_ReleasesTheLockSoTheNextCallerIsNotBlocked()
+    {
+        var handler = H.CreateConversation();
+        for (var i = 0; i < ConversationLimits.MaxConversationsPerUserPerKb - 1; i++)
+        {
+            await handler.HandleAsync(new CreateConversationCommand(Kb.Id), Ct);
+        }
+
+        await Assert.ThrowsAsync<CodedConflictException>(() => handler.HandleAsync(new CreateConversationCommand(Kb.Id), Ct));
+        await Assert.ThrowsAsync<CodedConflictException>(() => handler.HandleAsync(new CreateConversationCommand(Kb.Id), Ct).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task List_ReturnsOnlyMine_NewestFirst_WithMessageCounts_PageSizeCappedAt100()
     {
         var oldest = Conv;

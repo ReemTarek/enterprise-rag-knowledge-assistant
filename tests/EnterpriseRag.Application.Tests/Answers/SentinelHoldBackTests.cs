@@ -147,6 +147,52 @@ public sealed class SentinelHoldBackTests
         Assert.Equal((HoldBackKind.Release, "NO_ANSWER" + next), (decision.Kind, decision.Text));
     }
 
+    [Theory]
+    [InlineData("\u200B")]
+    [InlineData("\uFEFF")]
+    [InlineData("\u200E")]
+    [InlineData("\u200F")]
+    public void HoldBack_LeadingInvisibleMarkBeforeTheSentinel_IsIgnoredLikeWhitespace(string mark)
+    {
+        var hold = new SentinelHoldBack();
+
+        Assert.Equal(HoldBackKind.Pending, hold.Push(mark).Kind);
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_").Kind);
+        Assert.Equal(HoldBackKind.Pending, hold.Push("ANSWER").Kind);
+
+        Assert.Equal(HoldBackKind.Sentinel, hold.Push(":").Kind);
+    }
+
+    [Theory]
+    [InlineData("\u0301")] // combining acute accent
+    [InlineData("\u20DD")]
+    public void HoldBack_SentinelFollowedByACombiningMark_IsNotTheSentinel_AndIsReleasedWithAllTheText(string mark)
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_ANSWER").Kind);
+
+        var decision = hold.Push(mark);
+
+        Assert.Equal((HoldBackKind.Release, "NO_ANSWER" + mark), (decision.Kind, decision.Text));
+    }
+
+    [Fact]
+    public void HoldBack_SentinelFollowedByAnEmoji_IsTheSentinel_EvenWhenTheEmojiIsSplitBetweenItsSurrogates()
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_ANSWER\uD83D").Kind); // half an emoji: undecided
+        Assert.Equal(HoldBackKind.Sentinel, hold.Push("\uDE00").Kind);
+    }
+
+    [Fact]
+    public void HoldBack_SentinelFollowedByAnAstralLetterSplitBetweenSurrogates_IsReleased()
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_ANSWER\uD835").Kind);
+
+        Assert.Equal((HoldBackKind.Release, "NO_ANSWER\U0001D400"), (hold.Push("\uDC00").Kind, "NO_ANSWER\U0001D400"));
+    }
+
     [Fact]
     public void HoldBack_SentinelThenTheEndOfTheStream_IsTheSentinel()
     {
@@ -159,7 +205,11 @@ public sealed class SentinelHoldBackTests
     [Fact]
     public void HoldBack_AgreesWithIsNoAnswer_ForEverySplitOfTheSameReply()
     {
-        foreach (var reply in new[] { "NO_ANSWER", " NO_ANSWER [1]", "NO_ANSWERING", "no_answer", "NO_ANSWER_2", "NO_ANS", "NO_ANSWER\u0627", "Yes [1]" })
+        foreach (var reply in new[]
+        {
+            "NO_ANSWER", " NO_ANSWER [1]", "NO_ANSWERING", "no_answer", "NO_ANSWER_2", "NO_ANS", "NO_ANSWER\u0627", "Yes [1]",
+            "\u200BNO_ANSWER", "\uFEFF\u200E NO_ANSWER.", "NO_ANSWER\u0301", "NO_ANSWER\U0001F600", "NO_ANSWER\U0001D400", "\u200B\u200B",
+        })
         {
             for (var split = 0; split <= reply.Length; split++)
             {

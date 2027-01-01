@@ -68,6 +68,14 @@ public interface IAppDbContext
     /// <summary>Deletes the source rows that cite a document (the document was purged); the messages stay. Returns the rows deleted.</summary>
     Task<int> RemoveMessageSourcesOfDocumentAsync(Guid documentId, CancellationToken ct);
 
+    /// <summary>
+    /// Runs <paramref name="work"/> while holding an exclusive lock named <paramref name="lockKey"/> inside one database transaction:
+    /// concurrent callers with the same key run one after the other (across processes too), and the work (its queries and its
+    /// <see cref="SaveChangesAsync"/>) commits before the next caller starts, so a count-then-insert rule cannot be overshot by a race.
+    /// A failure rolls the transaction back and the lock is released either way. Different keys do not block each other. The key must not contain user text.
+    /// </summary>
+    Task<T> RunSerializedAsync<T>(string lockKey, Func<CancellationToken, Task<T>> work, CancellationToken ct);
+
     void Add<T>(T entity) where T : class;
 
     /// <summary>

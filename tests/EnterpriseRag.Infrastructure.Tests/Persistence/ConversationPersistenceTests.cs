@@ -1,4 +1,5 @@
 using EnterpriseRag.Application.Abstractions;
+using EnterpriseRag.Application.Common;
 using EnterpriseRag.Application.Conversations;
 using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Identity;
@@ -15,6 +16,7 @@ namespace EnterpriseRag.Infrastructure.Tests.Persistence;
 public sealed class ConversationPersistenceTests(SqlServerFixture fixture)
 {
     private const string LastMigrationBeforeConversations = "20261228162936_AddIndexingState";
+    private const string MigrationBeforeTheTextConstraint = "20270101170106_AddConversations";
     private static readonly DateTime Now = new(2027, 1, 2, 9, 10, 11, DateTimeKind.Utc);
 
     private readonly Guid _userId = Guid.CreateVersion7();
@@ -208,6 +210,107 @@ public sealed class ConversationPersistenceTests(SqlServerFixture fixture)
     }
 
     [Fact]
+    public async Task Create_ManyParallelCreatesAtNinetyNine_NeverExceedTheLimitOfOneHundred()
+    {
+        const int parallel = 40;
+        await using var sp = await MigratedAsync();
+        var (kbId, _) = await SeedAsync(sp); // one conversation exists
+        await InScopeAsync(sp, async (db, _) =>
+        {
+            db.Conversations.AddRange(Enumerable.Range(0, ConversationLimits.MaxConversationsPerUserPerKb - 2).Select(_ => Conversation.Create(kbId, _userId, Now)));
+            await db.SaveChangesAsync();
+            Assert.Equal(ConversationLimits.MaxConversationsPerUserPerKb - 1, await db.Conversations.CountAsync(c => c.OwnerUserId == _userId && c.KnowledgeBaseId == kbId));
+        });
+
+        var start = new TaskCompletionSource();
+        var attempts = Enumerable.Range(0, parallel).Select(async _ =>
+        {
+            await start.Task;
+            try
+            {
+                await using var scope = sp.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<CreateConversationHandler>().HandleAsync(new CreateConversationCommand(kbId), CancellationToken.None);
+                return "created";
+            }
+            catch (CodedConflictException ex)
+            {
+                return ex.Code;
+            }
+        }).ToList();
+        start.SetResult();
+        var outcomes = await Task.WhenAll(attempts);
+
+        Assert.Equal(1, outcomes.Count(o => o == "created"));
+        Assert.Equal(parallel - 1, outcomes.Count(o => o == ConversationCodes.ConversationLimit));
+        await InScopeAsync(sp, async (db, _) =>
+            Assert.Equal(ConversationLimits.MaxConversationsPerUserPerKb, await db.Conversations.CountAsync(c => c.OwnerUserId == _userId && c.KnowledgeBaseId == kbId)));
+    }
+
+    private static Task<int> InsertMessageSqlAsync(AppDbContext db, Guid conversationId, string status, string content, string? code) =>
+        db.Database.ExecuteSqlAsync($"""
+            INSERT INTO ChatMessages (Id, ConversationId, Role, Content, Language, Status, InsufficientInformation, PromptVersion, FailureCode, CreatedAt)
+            VALUES ({Guid.CreateVersion7()}, {conversationId}, 'Assistant', {content}, 'en', {status}, 0, 'answer-v2', {code}, {Now})
+            """);
+
+    [Theory]
+    [InlineData("Failed", "chat_unavailable")]
+    [InlineData("Cancelled", null)]
+    public async Task Database_RejectsTextOnACancelledOrFailedMessage(string status, string? code)
+    {
+        await using var sp = await MigratedAsync();
+        var (_, conversation) = await SeedAsync(sp);
+
+        await InScopeAsync(sp, async (db, _) =>
+        {
+            await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => InsertMessageSqlAsync(db, conversation.Id, status, "half streamed text", code));
+            Assert.Equal(1, await InsertMessageSqlAsync(db, conversation.Id, status, string.Empty, code)); // no text is fine
+            Assert.Equal(1, await InsertMessageSqlAsync(db, conversation.Id, "Complete", "a real answer [1].", null));
+            Assert.Equal(2, await db.ChatMessages.CountAsync());
+        });
+    }
+
+    [Fact]
+    public async Task Database_RejectsAnUpdateThatPutsTextOnAFailedMessage()
+    {
+        await using var sp = await MigratedAsync();
+        var (_, conversation) = await SeedAsync(sp);
+
+        await InScopeAsync(sp, async (db, _) =>
+        {
+            await InsertMessageSqlAsync(db, conversation.Id, "Failed", string.Empty, "timeout");
+            await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+                db.Database.ExecuteSqlRawAsync("UPDATE ChatMessages SET Content = N'leaked' WHERE Status = 'Failed'"));
+        });
+    }
+
+    [Fact]
+    public async Task MigrationUpgrade_TextConstraint_KeepsCompleteRowsAndBlanksLegacyTextOnNonCompleteRows()
+    {
+        await using var sp = Provider(fixture.NewDatabaseConnectionString());
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.GetService<IMigrator>().MigrateAsync(MigrationBeforeTheTextConstraint);
+        var (kbId, conversationId) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO Users (Id, Email, DisplayName, PasswordHash, GlobalRole, IsActive, MustChangePassword, FailedLoginCount, CreatedAt, IsDeleted)
+            VALUES ({_userId}, 'owner@example.com', 'Owner', 'hash', 'User', 1, 0, 0, {Now}, 0)
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO KnowledgeBases (Id, Name, PermissionVersion, CreatedAt, IsDeleted) VALUES ({kbId}, 'Legacy KB', 1, {Now}, 0)
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO Conversations (Id, KnowledgeBaseId, OwnerUserId, Title, CreatedAt, UpdatedAt) VALUES ({conversationId}, {kbId}, {_userId}, N'', {Now}, {Now})
+            """);
+        await InsertMessageSqlAsync(db, conversationId, "Complete", "25 days [1].", null);
+        await InsertMessageSqlAsync(db, conversationId, "Failed", "legacy partial text", "timeout"); // impossible through the domain, possible in old data
+
+        await db.GetService<IMigrator>().MigrateAsync(null);
+
+        Assert.Equal(["25 days [1].", ""], await RowsAsync(db, "SELECT Content AS Value FROM ChatMessages ORDER BY Status"));
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
     public async Task PurgeSql_DeletesConversationsOfADeletedKnowledgeBase()
     {
         await using var sp = await MigratedAsync();
@@ -274,7 +377,8 @@ public sealed class ConversationPersistenceTests(SqlServerFixture fixture)
 
         Assert.False(db.Database.HasPendingModelChanges());
         Assert.Equal([db.Database.GetMigrations().Last()], await RowsAsync(db, "SELECT TOP 1 MigrationId AS Value FROM __EFMigrationsHistory ORDER BY MigrationId DESC"));
-        Assert.EndsWith("_AddConversations", db.Database.GetMigrations().Last(), StringComparison.Ordinal);
+        Assert.Contains(db.Database.GetMigrations(), m => m.EndsWith("_AddConversations", StringComparison.Ordinal));
+        Assert.EndsWith("_ChatMessageNonCompleteHasNoText", db.Database.GetMigrations().Last(), StringComparison.Ordinal);
         Assert.Equal(["Legacy KB"], await RowsAsync(db, "SELECT Name AS Value FROM KnowledgeBases"));
         Assert.Equal(["owner@example.com"], await RowsAsync(db, "SELECT Email AS Value FROM Users"));
         Assert.Equal(["Policy"], await RowsAsync(db, "SELECT Title AS Value FROM Documents"));

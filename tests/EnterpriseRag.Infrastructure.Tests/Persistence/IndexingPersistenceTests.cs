@@ -319,6 +319,9 @@ public sealed class IndexingPersistenceTests(SqlServerFixture fixture)
         public Task<int> RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
             inner.RemoveChunksOfVersionAsync(versionId, indexConfigurationId, ct);
 
+        public Task<T> RunSerializedAsync<T>(string lockKey, Func<CancellationToken, Task<T>> work, CancellationToken ct) =>
+            inner.RunSerializedAsync(lockKey, work, ct);
+
         public void Add<T>(T entity) where T : class => inner.Add(entity);
 
         public void Remove<T>(T entity) where T : class => inner.Remove(entity);

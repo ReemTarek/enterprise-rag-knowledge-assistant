@@ -68,7 +68,15 @@ public sealed record VersionDto(
 public sealed record DownloadResult(Stream Content, string FileName, string ContentType, long? Size);
 
 /// <summary>Counts of one purge run (no names or keys are ever reported).</summary>
-public sealed record PurgeResult(int DocumentsPurged, int ObjectsDeleted, int Failures, int ConversationsPurged = 0);
+public sealed record PurgeResult(int DocumentsPurged, int ObjectsDeleted, int Failures, int ConversationsPurged = 0)
+{
+    /// <summary>
+    /// The three counts that existed before <see cref="ConversationsPurged"/> was added, so <c>var (documents, objects, failures) = result</c>
+    /// keeps compiling and keeps meaning the same thing (the synthesized deconstruction has four parts).
+    /// </summary>
+    public void Deconstruct(out int documentsPurged, out int objectsDeleted, out int failures) =>
+        (documentsPurged, objectsDeleted, failures) = (DocumentsPurged, ObjectsDeleted, Failures);
+}
 
 /// <summary>Storage keys are generated from ids only — never from user input (file names, titles).</summary>
 public static class StorageKeys

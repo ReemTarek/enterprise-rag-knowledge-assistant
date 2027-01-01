@@ -9,9 +9,11 @@ namespace EnterpriseRag.Application.Conversations;
 internal static class ConversationRules
 {
     /// <summary>
-    /// Membership first (any role; missing, soft-deleted and non-member knowledge bases and former members all give the same not-found
-    /// answer), then the conversation, filtered by id, knowledge base AND owner. A missing conversation, someone else's, one in another
-    /// knowledge base: the identical <see cref="NotFoundException"/>. Not the knowledge base Owner, not an administrator: only the author.
+    /// Membership first (any role). A missing, soft-deleted or non-member knowledge base and a former member get
+    /// <see cref="NotFoundException.KnowledgeBase"/> for every conversation id, existing or not (the order matters: looking the row up first
+    /// would let a removed member tell their old rows still exist). Then the conversation, filtered by id, knowledge base AND owner: missing,
+    /// someone else's or in another knowledge base gives <see cref="NotFoundException.Conversation"/>. Not the knowledge base Owner, not an
+    /// administrator: only the author.
     /// </summary>
     public static async Task<Conversation> RequireOwnedAsync(
         IAppDbContext db, IAsyncQueryExecutor query, IAccessPolicy policy, Guid knowledgeBaseId, Guid conversationId, Guid userId, CancellationToken ct)

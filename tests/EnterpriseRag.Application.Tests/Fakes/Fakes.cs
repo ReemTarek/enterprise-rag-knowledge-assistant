@@ -68,6 +68,31 @@ public sealed class InMemoryAppDbContext : IAppDbContext
         return Task.FromResult(_conversations.RemoveAll(c => c.Id == conversationId));
     }
 
+    /// <summary>The lock keys asked for, in order (a test pins that a count-then-insert rule goes through the lock, per user and knowledge base).</summary>
+    public List<string> SerializedKeys { get; } = [];
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+
+    // Same contract as the SQL application lock: callers with one key run one after the other; the fake has no transaction to roll back.
+    public async Task<T> RunSerializedAsync<T>(string lockKey, Func<CancellationToken, Task<T>> work, CancellationToken ct)
+    {
+        lock (SerializedKeys)
+        {
+            SerializedKeys.Add(lockKey);
+        }
+
+        var gate = _locks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            return await work(ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     public Task<int> RemoveConversationsOfKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken ct)
     {
         var ids = _conversations.Where(c => c.KnowledgeBaseId == knowledgeBaseId).Select(c => c.Id).ToHashSet();

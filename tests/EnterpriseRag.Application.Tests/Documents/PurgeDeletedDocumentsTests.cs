@@ -123,6 +123,16 @@ public class PurgeDeletedDocumentsTests
     }
 
     [Fact]
+    public void PurgeResult_DeconstructsInto_TheThreeOriginalCounts_OrAllFour()
+    {
+        var (documents, objects, failures) = new PurgeResult(1, 2, 3, 4);
+        var (documentsAgain, objectsAgain, failuresAgain, conversations) = new PurgeResult(1, 2, 3, 4);
+
+        Assert.Equal((1, 2, 3), (documents, objects, failures));
+        Assert.Equal((1, 2, 3, 4), (documentsAgain, objectsAgain, failuresAgain, conversations));
+    }
+
+    [Fact]
     public async Task Purge_SaveConflict_CountsFailure_AndContinues()
     {
         var kb = Kb();
