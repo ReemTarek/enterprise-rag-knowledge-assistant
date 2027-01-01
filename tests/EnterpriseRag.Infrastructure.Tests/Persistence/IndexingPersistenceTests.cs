@@ -4,6 +4,7 @@ using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.Indexing;
 using EnterpriseRag.Application.Tests.Fakes;
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Common;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
@@ -303,6 +304,15 @@ public sealed class IndexingPersistenceTests(SqlServerFixture fixture)
         public IQueryable<IndexConfiguration> IndexConfigurations => inner.IndexConfigurations;
         public IQueryable<DocumentChunk> DocumentChunks => inner.DocumentChunks;
         public IQueryable<KnowledgeBase> AllKnowledgeBases => inner.AllKnowledgeBases;
+        public IQueryable<Conversation> Conversations => inner.Conversations;
+        public IQueryable<ChatMessage> ChatMessages => inner.ChatMessages;
+
+        public Task<int> RemoveConversationAsync(Guid conversationId, CancellationToken ct) => inner.RemoveConversationAsync(conversationId, ct);
+
+        public Task<int> RemoveConversationsOfKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken ct) =>
+            inner.RemoveConversationsOfKnowledgeBaseAsync(knowledgeBaseId, ct);
+
+        public Task<int> RemoveMessageSourcesOfDocumentAsync(Guid documentId, CancellationToken ct) => inner.RemoveMessageSourcesOfDocumentAsync(documentId, ct);
 
         public Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) => inner.RemoveChunksOfDocumentAsync(documentId, ct);
 

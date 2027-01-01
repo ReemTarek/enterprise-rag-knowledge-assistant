@@ -1,5 +1,6 @@
 using EnterpriseRag.Application.Answers;
 using EnterpriseRag.Application.Auth;
+using EnterpriseRag.Application.Conversations;
 using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.Indexing;
 using EnterpriseRag.Application.KnowledgeBases;
@@ -50,6 +51,14 @@ public static class DependencyInjection
         services.AddScoped<DownloadDocumentVersionHandler>();
         services.AddScoped<RenameDocumentHandler>();
         services.AddScoped<DeleteDocumentHandler>();
+
+        services.AddScoped<MessageSourceResolver>();
+        services.AddScoped<CreateConversationHandler>();
+        services.AddScoped<ListConversationsHandler>();
+        services.AddScoped<GetConversationHandler>();
+        services.AddScoped<RenameConversationHandler>();
+        services.AddScoped<DeleteConversationHandler>();
+        services.AddScoped<ListMessagesHandler>();
         return services;
     }
 

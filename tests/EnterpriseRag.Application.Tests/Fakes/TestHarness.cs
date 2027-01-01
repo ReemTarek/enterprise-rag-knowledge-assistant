@@ -1,4 +1,5 @@
 using EnterpriseRag.Application.Auth;
+using EnterpriseRag.Application.Conversations;
 using EnterpriseRag.Application.Documents;
 using EnterpriseRag.Application.KnowledgeBases;
 using EnterpriseRag.Application.Security;
@@ -122,6 +123,20 @@ public sealed class TestHarness
     public RenameDocumentHandler RenameDocument() => new(Db, Query, Policy, Audit);
 
     public DeleteDocumentHandler DeleteDocument() => new(Db, Query, Policy, Clock, Audit);
+
+    public MessageSourceResolver MessageSources() => new(Db, Query);
+
+    public CreateConversationHandler CreateConversation() => new(Db, Query, Policy, CurrentUser, Clock, Audit);
+
+    public ListConversationsHandler ListConversations() => new(Db, Query, Policy, CurrentUser);
+
+    public GetConversationHandler GetConversation() => new(Db, Query, Policy, CurrentUser);
+
+    public RenameConversationHandler RenameConversation() => new(Db, Query, Policy, CurrentUser, Clock, Audit);
+
+    public DeleteConversationHandler DeleteConversation() => new(Db, Query, Policy, CurrentUser, Audit);
+
+    public ListMessagesHandler ListMessages() => new(Db, Query, Policy, CurrentUser, MessageSources());
 
     public InMemoryVectorStore VectorStore { get; } = new();
 

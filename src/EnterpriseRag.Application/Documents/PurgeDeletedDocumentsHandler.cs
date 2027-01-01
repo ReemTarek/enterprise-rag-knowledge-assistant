@@ -7,7 +7,7 @@ using EnterpriseRag.Shared.Options;
 namespace EnterpriseRag.Application.Documents;
 
 /// <summary>
-/// System job (no user, no ACL) run periodically by the purge hosted service. Two sweeps, both limited to rows older
+/// System job (no user, no ACL) run periodically by the purge hosted service. Three sweeps, all limited to rows older
 /// than <see cref="StorageOptions.PurgeGraceMinutes"/>:
 /// <list type="number">
 /// <item>Abandoned uploads: live documents' versions still Pending/Uploading (a crashed or killed request) are marked
@@ -17,9 +17,11 @@ namespace EnterpriseRag.Application.Documents;
 /// non-Retired collection, Building included, and in a Retired one whose collection still exists) and the chunk rows go FIRST - an unavailable vector store keeps the document for the next
 /// run, so no vector or heading outlives its document -, then every version's object is deleted (idempotent), then the document row and its version
 /// rows are removed. A document whose objects could not all be deleted keeps its rows and is retried next run.</item>
+/// <item>Conversations: those of a knowledge base soft-deleted past the same window are hard-deleted with their messages and sources, and
+/// the source rows that cite a purged document go with it (the messages stay).</item>
 /// </list>
 /// Individual failures are counted and skipped; cancellation stops the run. Nothing with names or keys is reported or
-/// logged — only counts, and audit entries carry the document id.
+/// logged — only counts, and audit entries carry the document or knowledge base id and counts.
 /// </summary>
 public sealed class PurgeDeletedDocumentsHandler(
     IAppDbContext db,
@@ -38,6 +40,14 @@ public sealed class PurgeDeletedDocumentsHandler(
         var cutoff = clock.UtcNow.AddMinutes(-options.PurgeGraceMinutes);
         var counters = new Counters();
 
+        await SweepDocumentsAsync(cutoff, counters, ct);
+        await SweepConversationsAsync(cutoff, counters, ct); // independent of the vector store: a document sweep that had to stop does not keep them
+
+        return new PurgeResult(counters.DocumentsPurged, counters.ObjectsDeleted, counters.Failures, counters.ConversationsPurged);
+    }
+
+    private async Task SweepDocumentsAsync(DateTime cutoff, Counters counters, CancellationToken ct)
+    {
         var abandonedIds = await query.ToListAsync(
             db.AllDocuments
                 .Where(d => !d.IsDeleted && d.Versions.Any(v =>
@@ -76,7 +86,7 @@ public sealed class PurgeDeletedDocumentsHandler(
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 counters.Failures++;
-                return new PurgeResult(counters.DocumentsPurged, counters.ObjectsDeleted, counters.Failures); // vector store down: keep every document for the next run
+                return; // vector store down: keep every document for the next run
             }
         }
 
@@ -85,8 +95,36 @@ public sealed class PurgeDeletedDocumentsHandler(
             ct.ThrowIfCancellationRequested();
             await RunIsolatedAsync(() => PurgeDocumentAsync(id, cutoff, collections, counters, ct), counters, ct);
         }
+    }
 
-        return new PurgeResult(counters.DocumentsPurged, counters.ObjectsDeleted, counters.Failures);
+    /// <summary>
+    /// Conversations (with their messages and source rows) of a knowledge base soft-deleted longer than the grace window are hard-deleted:
+    /// nobody can read them any more and their question text should not stay in SQL. Isolated per knowledge base; ids and counts only in audit.
+    /// </summary>
+    private async Task SweepConversationsAsync(DateTime cutoff, Counters counters, CancellationToken ct)
+    {
+        var knowledgeBaseIds = await query.ToListAsync(
+            db.Conversations
+                .Where(c => db.AllKnowledgeBases.Any(k => k.Id == c.KnowledgeBaseId && k.IsDeleted && k.DeletedAt < cutoff))
+                .Select(c => c.KnowledgeBaseId)
+                .Distinct(),
+            ct);
+        foreach (var id in knowledgeBaseIds)
+        {
+            ct.ThrowIfCancellationRequested();
+            await RunIsolatedAsync(() => PurgeConversationsOfAsync(id, counters, ct), counters, ct);
+        }
+    }
+
+    private async Task PurgeConversationsOfAsync(Guid knowledgeBaseId, Counters counters, CancellationToken ct)
+    {
+        var removed = await db.RemoveConversationsOfKnowledgeBaseAsync(knowledgeBaseId, ct);
+        counters.ConversationsPurged += removed;
+        if (removed > 0)
+        {
+            await audit.LogAsync(AuditActions.ConversationPurged, AuditTargets.KnowledgeBase, knowledgeBaseId.ToString(),
+                new { conversations = removed }, ct);
+        }
     }
 
     private static async Task RunIsolatedAsync(Func<Task> step, Counters counters, CancellationToken ct)
@@ -144,6 +182,7 @@ public sealed class PurgeDeletedDocumentsHandler(
         }
 
         await db.RemoveChunksOfDocumentAsync(document.Id, ct);
+        await db.RemoveMessageSourcesOfDocumentAsync(document.Id, ct); // saved answers keep their text; the citation rows of this document go
 
         var allObjectsDeleted = true;
         foreach (var version in document.Versions)
@@ -185,5 +224,7 @@ public sealed class PurgeDeletedDocumentsHandler(
         public int ObjectsDeleted { get; set; }
 
         public int Failures { get; set; }
+
+        public int ConversationsPurged { get; set; }
     }
 }

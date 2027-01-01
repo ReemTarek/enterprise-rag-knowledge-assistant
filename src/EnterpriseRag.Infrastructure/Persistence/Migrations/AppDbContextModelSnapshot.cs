@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228162936_AddIndexingState";
+    public override string LastMigrationId => "20270101170106_AddConversations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -61,6 +61,125 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("OccurredAt");
 
                 b.ToTable("AuditLogs");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.ChatMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Content")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("ConversationId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("FailureCode")
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<bool>("InsufficientInformation")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Language")
+                    .IsRequired()
+                    .HasMaxLength(2)
+                    .IsUnicode(false)
+                    .HasColumnType("char(2)")
+                    .IsFixedLength();
+
+                b.Property<string>("PromptVersion")
+                    .HasMaxLength(32)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(32)");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(16)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(16)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ConversationId", "CreatedAt");
+
+                b.ToTable("ChatMessages");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.Conversation", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<Guid>("KnowledgeBaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("OwnerUserId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("nvarchar(120)");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OwnerUserId");
+
+                b.HasIndex("KnowledgeBaseId", "OwnerUserId", "UpdatedAt")
+                    .IsDescending(false, false, true);
+
+                b.ToTable("Conversations");
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.MessageSource", b =>
+            {
+                b.Property<Guid>("MessageId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Marker")
+                    .HasColumnType("int");
+
+                b.Property<int>("ChunkIndex")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("DocumentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("PageEnd")
+                    .HasColumnType("int");
+
+                b.Property<int?>("PageStart")
+                    .HasColumnType("int");
+
+                b.Property<float>("Score")
+                    .HasColumnType("real");
+
+                b.Property<Guid>("VersionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("MessageId", "Marker");
+
+                b.HasIndex("DocumentId");
+
+                b.ToTable("MessageSources");
             });
 
         modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>
@@ -520,6 +639,39 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("KnowledgeBaseUsers");
             });
 
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.ChatMessage", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.Conversations.Conversation", null)
+                    .WithMany()
+                    .HasForeignKey("ConversationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.Conversation", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.KnowledgeBases.KnowledgeBase", null)
+                    .WithMany()
+                    .HasForeignKey("KnowledgeBaseId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("EnterpriseRag.Domain.Identity.User", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerUserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.MessageSource", b =>
+            {
+                b.HasOne("EnterpriseRag.Domain.Conversations.ChatMessage", null)
+                    .WithMany("Sources")
+                    .HasForeignKey("MessageId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>
             {
                 b.HasOne("EnterpriseRag.Domain.KnowledgeBases.KnowledgeBase", null)
@@ -575,6 +727,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("EnterpriseRag.Domain.Conversations.ChatMessage", b =>
+            {
+                b.Navigation("Sources");
             });
 
         modelBuilder.Entity("EnterpriseRag.Domain.Documents.Document", b =>

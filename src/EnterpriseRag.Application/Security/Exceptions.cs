@@ -7,6 +7,9 @@ public sealed class NotFoundException(string message) : Exception(message)
 
     /// <summary>Missing, soft-deleted, in another knowledge base, or a version that is not visible: always this text.</summary>
     public const string Document = "Document not found.";
+
+    /// <summary>Missing, someone else's, in another knowledge base, or the knowledge base is not visible to the caller: always this text.</summary>
+    public const string Conversation = "Conversation not found.";
 }
 
 /// <summary>Caller is known but lacks the required role. Maps to HTTP 403.</summary>

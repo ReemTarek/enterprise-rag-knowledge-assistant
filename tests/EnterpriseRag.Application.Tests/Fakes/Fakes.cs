@@ -3,6 +3,7 @@ using System.Text.Json;
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.Indexing;
@@ -41,6 +42,8 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     private readonly List<AuditLog> _auditLogs = [];
     private readonly List<IndexConfiguration> _indexConfigurations = [];
     private readonly List<DocumentChunk> _documentChunks = [];
+    private readonly List<Conversation> _conversations = [];
+    private readonly List<ChatMessage> _chatMessages = [];
 
     public IQueryable<User> Users => _users.AsQueryable();
 
@@ -53,6 +56,37 @@ public sealed class InMemoryAppDbContext : IAppDbContext
     public IQueryable<IndexConfiguration> IndexConfigurations => _indexConfigurations.AsQueryable();
 
     public IQueryable<DocumentChunk> DocumentChunks => _documentChunks.AsQueryable();
+
+    public IQueryable<Conversation> Conversations => _conversations.AsQueryable();
+
+    public IQueryable<ChatMessage> ChatMessages => _chatMessages.AsQueryable();
+
+    // The database cascades conversation -> messages -> sources; this fake does the same.
+    public Task<int> RemoveConversationAsync(Guid conversationId, CancellationToken ct)
+    {
+        _chatMessages.RemoveAll(m => m.ConversationId == conversationId);
+        return Task.FromResult(_conversations.RemoveAll(c => c.Id == conversationId));
+    }
+
+    public Task<int> RemoveConversationsOfKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken ct)
+    {
+        var ids = _conversations.Where(c => c.KnowledgeBaseId == knowledgeBaseId).Select(c => c.Id).ToHashSet();
+        _chatMessages.RemoveAll(m => ids.Contains(m.ConversationId));
+        return Task.FromResult(_conversations.RemoveAll(c => ids.Contains(c.Id)));
+    }
+
+    private static readonly FieldInfo SourcesField = typeof(ChatMessage).GetField("_sources", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    public Task<int> RemoveMessageSourcesOfDocumentAsync(Guid documentId, CancellationToken ct)
+    {
+        var removed = 0;
+        foreach (var message in _chatMessages)
+        {
+            removed += ((List<MessageSource>)SourcesField.GetValue(message)!).RemoveAll(s => s.DocumentId == documentId);
+        }
+
+        return Task.FromResult(removed);
+    }
 
     public Task<int> RemoveChunksOfDocumentAsync(Guid documentId, CancellationToken ct) =>
         Task.FromResult(_documentChunks.RemoveAll(c => c.DocumentId == documentId));
@@ -93,6 +127,8 @@ public sealed class InMemoryAppDbContext : IAppDbContext
             case Document d: _documents.Add(d); break;
             case IndexConfiguration c: _indexConfigurations.Add(c); break;
             case DocumentChunk k: _documentChunks.Add(k); break;
+            case Conversation c: _conversations.Add(c); break;
+            case ChatMessage m: _chatMessages.Add(m); break;
             default: throw new NotSupportedException(typeof(T).Name);
         }
     }

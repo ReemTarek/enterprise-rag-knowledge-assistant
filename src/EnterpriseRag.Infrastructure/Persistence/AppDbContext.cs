@@ -1,6 +1,7 @@
 using EnterpriseRag.Application.Abstractions;
 using EnterpriseRag.Application.Common;
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.Indexing;
@@ -35,6 +36,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
 
+    public DbSet<Conversation> Conversations => Set<Conversation>();
+
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+
+    public DbSet<MessageSource> MessageSources => Set<MessageSource>();
+
     IQueryable<User> IAppDbContext.Users => Users;
 
     // The port promises whole aggregates: members are always loaded (and membership predicates translate to SQL).
@@ -45,6 +52,21 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     IQueryable<IndexConfiguration> IAppDbContext.IndexConfigurations => IndexConfigurations;
 
     IQueryable<DocumentChunk> IAppDbContext.DocumentChunks => DocumentChunks;
+
+    IQueryable<Conversation> IAppDbContext.Conversations => Conversations;
+
+    // Sources are part of the message: always loaded.
+    IQueryable<ChatMessage> IAppDbContext.ChatMessages => ChatMessages.Include(m => m.Sources);
+
+    // Hard deletes in one statement each; the database cascades conversation -> messages -> sources.
+    Task<int> IAppDbContext.RemoveConversationAsync(Guid conversationId, CancellationToken ct) =>
+        Conversations.Where(c => c.Id == conversationId).ExecuteDeleteAsync(ct);
+
+    Task<int> IAppDbContext.RemoveConversationsOfKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken ct) =>
+        Conversations.Where(c => c.KnowledgeBaseId == knowledgeBaseId).ExecuteDeleteAsync(ct);
+
+    Task<int> IAppDbContext.RemoveMessageSourcesOfDocumentAsync(Guid documentId, CancellationToken ct) =>
+        MessageSources.Where(s => s.DocumentId == documentId).ExecuteDeleteAsync(ct);
 
     Task<int> IAppDbContext.RemoveChunksOfVersionAsync(Guid versionId, Guid indexConfigurationId, CancellationToken ct) =>
         DocumentChunks.Where(c => c.VersionId == versionId && c.IndexConfigurationId == indexConfigurationId).ExecuteDeleteAsync(ct);

@@ -1,4 +1,5 @@
 using EnterpriseRag.Domain.Audit;
+using EnterpriseRag.Domain.Conversations;
 using EnterpriseRag.Domain.Documents;
 using EnterpriseRag.Domain.Identity;
 using EnterpriseRag.Domain.Indexing;
@@ -51,6 +52,21 @@ public interface IAppDbContext
 
     /// <summary>Every knowledge base INCLUDING soft-deleted ones (members not loaded). For the system purge only - never use it to serve a user request.</summary>
     IQueryable<KnowledgeBase> AllKnowledgeBases { get; }
+
+    /// <summary>Saved conversations. Handlers always filter by knowledge base AND owner: a conversation is readable by its author only.</summary>
+    IQueryable<Conversation> Conversations { get; }
+
+    /// <summary>Saved messages with their <see cref="ChatMessage.Sources"/> loaded.</summary>
+    IQueryable<ChatMessage> ChatMessages { get; }
+
+    /// <summary>Hard-deletes, immediately and without tracking, one conversation with its messages and source rows. Returns the conversations deleted (0 or 1).</summary>
+    Task<int> RemoveConversationAsync(Guid conversationId, CancellationToken ct);
+
+    /// <summary>Hard-deletes every conversation of a knowledge base with its messages and source rows (the purge of a knowledge base past its grace window). Returns the conversations deleted.</summary>
+    Task<int> RemoveConversationsOfKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken ct);
+
+    /// <summary>Deletes the source rows that cite a document (the document was purged); the messages stay. Returns the rows deleted.</summary>
+    Task<int> RemoveMessageSourcesOfDocumentAsync(Guid documentId, CancellationToken ct);
 
     void Add<T>(T entity) where T : class;
 

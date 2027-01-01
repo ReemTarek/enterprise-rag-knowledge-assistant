@@ -93,6 +93,10 @@ public static class AuditActions
     public const string DocumentIndexFailed = "document.index_failed";
     public const string QuestionAsked = "rag.question.asked";
     public const string AnswerProduced = "rag.answer.produced";
+    public const string ConversationCreated = "conversation.created";
+    public const string ConversationRenamed = "conversation.renamed";
+    public const string ConversationDeleted = "conversation.deleted";
+    public const string ConversationPurged = "conversation.purged";
 }
 
 public static class AuditTargets
@@ -100,4 +104,5 @@ public static class AuditTargets
     public const string User = "User";
     public const string KnowledgeBase = "KnowledgeBase";
     public const string Document = "Document";
+    public const string Conversation = "Conversation";
 }

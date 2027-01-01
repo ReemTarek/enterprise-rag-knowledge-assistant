@@ -33,11 +33,11 @@ public sealed class DocumentPurgeService(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var result = await scope.ServiceProvider.GetRequiredService<PurgeDeletedDocumentsHandler>().HandleAsync(ct);
-            if (result.DocumentsPurged > 0 || result.ObjectsDeleted > 0 || result.Failures > 0)
+            if (result.DocumentsPurged > 0 || result.ObjectsDeleted > 0 || result.ConversationsPurged > 0 || result.Failures > 0)
             {
                 logger.LogInformation(
-                    "Document purge finished: {DocumentsPurged} documents purged, {ObjectsDeleted} objects deleted, {Failures} failures",
-                    result.DocumentsPurged, result.ObjectsDeleted, result.Failures);
+                    "Document purge finished: {DocumentsPurged} documents purged, {ObjectsDeleted} objects deleted, {ConversationsPurged} conversations purged, {Failures} failures",
+                    result.DocumentsPurged, result.ObjectsDeleted, result.ConversationsPurged, result.Failures);
             }
 
             return result;
