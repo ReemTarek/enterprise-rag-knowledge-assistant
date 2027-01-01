@@ -47,9 +47,14 @@ public sealed class SentinelHoldBack
             return Pending();
         }
 
-        if (trimmed.Length >= AnswerText.Sentinel.Length)
+        if (trimmed.StartsWith(AnswerText.Sentinel, StringComparison.Ordinal))
         {
-            if (trimmed.StartsWith(AnswerText.Sentinel, StringComparison.Ordinal))
+            if (trimmed.Length == AnswerText.Sentinel.Length)
+            {
+                return Pending(); // the next character decides: NO_ANSWER: ... is the sentinel, NO_ANSWERING is an ordinary word
+            }
+
+            if (AnswerText.StartsWithSentinel(trimmed))
             {
                 _decided = HoldBackKind.Sentinel;
                 _buffer.Clear();
@@ -59,10 +64,15 @@ public sealed class SentinelHoldBack
             return ReleaseBuffered(text);
         }
 
+        if (trimmed.Length >= AnswerText.Sentinel.Length)
+        {
+            return ReleaseBuffered(text);
+        }
+
         return AnswerText.Sentinel.AsSpan().StartsWith(trimmed, StringComparison.Ordinal) ? Pending() : ReleaseBuffered(text);
     }
 
-    /// <summary>The stream ended: whatever is still buffered was never the sentinel (a complete sentinel is decided by <see cref="Push"/>).</summary>
+    /// <summary>The stream ended: whatever is still buffered was never the sentinel (a sentinel followed by text is decided by <see cref="Push"/>; one that ends the stream is decided here).</summary>
     public HoldBackDecision Complete()
     {
         switch (_decided)
@@ -73,7 +83,15 @@ public sealed class SentinelHoldBack
                 return new HoldBackDecision(HoldBackKind.Release, string.Empty);
         }
 
-        return ReleaseBuffered(_buffer.ToString());
+        var text = _buffer.ToString();
+        if (AnswerText.StartsWithSentinel(text.AsSpan().TrimStart()))
+        {
+            _decided = HoldBackKind.Sentinel; // exactly NO_ANSWER, then the end of the stream
+            _buffer.Clear();
+            return new HoldBackDecision(HoldBackKind.Sentinel, string.Empty);
+        }
+
+        return ReleaseBuffered(text);
     }
 
     private static HoldBackDecision Pending() => new(HoldBackKind.Pending, string.Empty);

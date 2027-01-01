@@ -82,4 +82,22 @@ public sealed class StreamingThinkStripperTests
         Assert.Equal(string.Empty, stripper.Push(" more reasoning"));
         Assert.Equal(string.Empty, stripper.Complete());
     }
+
+    [Fact]
+    public void StreamingThinkStripper_UnclosedBlockWithAHeldPartialCloseTag_YieldsNothingAtComplete()
+    {
+        var stripper = new StreamingThinkStripper();
+
+        Assert.Equal("Hi", stripper.Push("Hi<think>reasoning</thi"));
+        Assert.Equal(string.Empty, stripper.Complete()); // the held "</thi" belongs to the block that never closed
+    }
+
+    [Fact]
+    public void StreamingThinkStripper_HeldPartialOpenTagOutsideABlock_IsOrdinaryTextAtComplete()
+    {
+        var stripper = new StreamingThinkStripper();
+
+        Assert.Equal("a", stripper.Push("a <thi"));
+        Assert.Equal(" <thi", stripper.Complete());
+    }
 }

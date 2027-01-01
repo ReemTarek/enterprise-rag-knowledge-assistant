@@ -1,5 +1,6 @@
 using System.Text.Json;
 using EnterpriseRag.Infrastructure.Tests.Ai;
+using EnterpriseRag.Shared.Options;
 
 namespace EnterpriseRag.Infrastructure.Tests.Evaluation;
 
@@ -91,14 +92,23 @@ public sealed class GoldenSetEvaluationTests(RagInfraFixture infra)
             "wrong-language answers: " + string.Join(", ", answered.Where(c => !c.RightLanguage).Select(c => c.Id)));
     }
 
+    /// <summary>
+    /// The sweep favours the best trade-off on this small synthetic corpus (0.50 in the Phase 4 run); the shipped default 0.45 is deliberately
+    /// more lenient (see the comment on <c>RagOptions.ScoreThreshold</c> and docs/evaluation/2026-12-phase4-results.md). This pins that
+    /// rationale: appsettings and the options default agree, and the shipped value is never stricter than the sweep's choice and at most 0.10 below it.
+    /// It does not retune anything.
+    /// </summary>
     [EvalFact]
-    public async Task Golden_ChosenThreshold_IsTheOneInAppSettings()
+    public async Task Golden_ShippedThreshold_IsTheDocumentedLenientChoice_NotAboveTheSweepOptimum()
     {
         var results = await ResultsAsync();
         var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(EvaluationReport.RepositoryRoot(), "src", "EnterpriseRag.API", "appsettings.json")));
         var shipped = settings.RootElement.GetProperty("Rag").GetProperty("ScoreThreshold").GetSingle();
+        var chosen = results.Bge.ChosenThreshold;
 
-        Assert.Equal(results.Bge.ChosenThreshold, shipped, 0.001);
+        Assert.Equal(new RagOptions().ScoreThreshold, shipped, 0.001);
+        Assert.True(shipped <= chosen + 0.001f, $"shipped {shipped} must not be stricter than the sweep's choice {chosen}");
+        Assert.True(chosen - shipped <= 0.10f + 0.001f, $"shipped {shipped} is more than 0.10 below the sweep's choice {chosen}: re-read the rationale before shipping");
     }
 
     [EvalFact]

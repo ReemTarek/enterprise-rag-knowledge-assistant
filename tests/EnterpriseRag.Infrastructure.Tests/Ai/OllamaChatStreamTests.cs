@@ -30,6 +30,7 @@ internal sealed class ChunkedStream(IEnumerable<byte[]> chunks, bool blockAtEnd 
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested(); // like a socket: a read that starts on a cancelled token fails even when data is waiting
         if (_offset >= _current.Length)
         {
             if (_chunks.Count == 0)
@@ -335,7 +336,10 @@ public sealed class OllamaChatStreamTests
     [Fact]
     public async Task ChatStream_SlowConsumer_IsNotCountedAsIdle()
     {
-        var handler = new StubHandler(_ => Ndjson(Line("a"), Line("b"), Line(string.Empty, done: true)));
+        // One chunk per line: the read that follows the consumer's pause has to fetch the next chunk, so it sees a token that is cancelled
+        // if the idle timer kept running while the consumer was busy.
+        var chunks = new[] { Line("a"), Line("b"), Line(string.Empty, done: true) }.Select(Encoding.UTF8.GetBytes).ToList();
+        var handler = new StubHandler(_ => Ndjson(new ChunkedStream(chunks)));
         var service = Service(handler, OllamaTest.Options(o =>
         {
             o.TimeoutSeconds = 60;
@@ -351,6 +355,102 @@ public sealed class OllamaChatStreamTests
         }
 
         Assert.Equal(["a", "b"], pieces);
+    }
+
+    [Fact]
+    public async Task ChatStream_SlowResponseHeaders_AreNotCountedAsIdle_OnlyTheTotalDeadlineBoundsThem()
+    {
+        var handler = new StubHandler(async r =>
+        {
+            await Task.Delay(1500, r.CancellationToken); // a cold model load: headers arrive after longer than the 1 s idle timeout
+            return Ndjson(Line("Hi"), Line(string.Empty, done: true));
+        });
+        var service = Service(handler, OllamaTest.Options(o =>
+        {
+            o.TimeoutSeconds = 60;
+            o.ChatIdleTimeoutSeconds = 1;
+        }));
+        await using var stream = await service.OpenStreamAsync(Request(), CancellationToken.None);
+
+        var pieces = await ReadAllAsync(stream);
+
+        Assert.Equal(["Hi"], pieces);
+    }
+
+    [Fact]
+    public async Task ChatStream_ResponseHeadersLongerThanTheTotalDeadline_AreATimeout()
+    {
+        var handler = new StubHandler(async r =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), r.CancellationToken);
+            return Ndjson(Line("Hi"), Line(string.Empty, done: true));
+        });
+        var service = Service(handler, OllamaTest.Options(o =>
+        {
+            o.TimeoutSeconds = 1;
+            o.ChatIdleTimeoutSeconds = 30;
+        }));
+        await using var stream = await service.OpenStreamAsync(Request(), CancellationToken.None);
+
+        var started = DateTime.UtcNow;
+        var ex = await Assert.ThrowsAsync<DependencyUnavailableException>(() => ReadAllAsync(stream));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task ChatStream_InvalidJson_IsAiResponseInvalid_WithoutChainingTheParserException()
+    {
+        const string marker = "SECRETMARKER77c1";
+        var handler = new StubHandler(_ => Ndjson("{\"message\":{\"content\":\"x\"},\"done\":" + marker + "}\n"));
+        await using var stream = await Service(handler).OpenStreamAsync(Request(marker), CancellationToken.None);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ReadAllAsync(stream));
+
+        Assert.Equal("ai_response_invalid", ex.Message);
+        Assert.Null(ex.InnerException); // the parser's message can quote the input
+        Assert.DoesNotContain(marker, ex.ToString());
+    }
+
+    [Theory]
+    [InlineData("{\"model\":\"qwen3:8b\"}\n")] // neither a message nor done
+    [InlineData("{\"error\":\"model failed\"}\n")]
+    [InlineData("null\n")]
+    public async Task ChatStream_LineWithNeitherMessageNorDone_IsAiResponseInvalid(string line)
+    {
+        var handler = new StubHandler(_ => Ndjson(line, Line("later", done: true)));
+        await using var stream = await Service(handler).OpenStreamAsync(Request(), CancellationToken.None);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ReadAllAsync(stream));
+
+        Assert.Equal("ai_response_invalid", ex.Message);
+        Assert.Null(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task ChatStream_DisposedWhileTheResponseHeadersAreOnTheirWay_DisposesTheResponse()
+    {
+        var body = new ChunkedStream([Encoding.UTF8.GetBytes(Line("Hi"))], blockAtEnd: true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new StubHandler(async _ =>
+        {
+            await release.Task;
+            return Ndjson(body);
+        });
+        var service = Service(handler);
+        var stream = await service.OpenStreamAsync(Request(), CancellationToken.None);
+        var pending = ReadAllAsync(stream);
+        while (handler.Calls == 0)
+        {
+            await Task.Delay(10);
+        }
+
+        await stream.DisposeAsync(); // before the response is assigned
+        release.SetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.True(body.Disposed);
     }
 
     [Fact]

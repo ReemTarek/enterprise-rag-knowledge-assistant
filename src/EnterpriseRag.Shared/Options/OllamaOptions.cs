@@ -70,8 +70,9 @@ public sealed class OllamaOptions : IValidatableObject
             : KeepAlive;
 
     /// <summary>
-    /// Longest silence of the model inside a streaming chat call (no line for this long ends the stream with a <c>timeout</c>); the total
-    /// length of the stream is still bounded by <see cref="TimeoutSeconds"/>, so the reverse-proxy worst case does not change.
+    /// Longest silence of the model between the lines of a streaming chat call (no line for this long ends the stream with a <c>timeout</c>).
+    /// The timer starts when the response headers arrive: connecting and a cold model load are bounded by <see cref="TimeoutSeconds"/> only.
+    /// The total length of the stream is bounded by <see cref="TimeoutSeconds"/>, so the reverse-proxy worst case does not change.
     /// </summary>
     [Range(1, 600)]
     public int ChatIdleTimeoutSeconds { get; set; } = 60;

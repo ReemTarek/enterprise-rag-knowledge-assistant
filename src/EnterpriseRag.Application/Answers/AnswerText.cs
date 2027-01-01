@@ -25,12 +25,21 @@ public static class AnswerText
     private static readonly Regex MarkerGroup = new(
         @"(?<space>[ \t]*)\[\s*(?<nums>" + Digit + "+(?:\\s*[,;،]\\s*" + Digit + @"+)*)\s*\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    /// <summary>True when the reply, ignoring leading whitespace, begins with <see cref="Sentinel"/> (ordinal, case-sensitive).</summary>
+    /// <summary>
+    /// True when the reply, ignoring leading whitespace, is the sentinel as a whole word: <c>NO_ANSWER</c> (ordinal, case-sensitive) followed by
+    /// the end of the text or by a character that is not a letter, digit or underscore. <c>NO_ANSWER: ...</c> and <c>NO_ANSWER [1]</c> count;
+    /// <c>no_answer</c> and <c>NO_ANSWERING</c> do not.
+    /// </summary>
     public static bool IsNoAnswer(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        return reply.AsSpan().TrimStart().StartsWith(Sentinel, StringComparison.Ordinal);
+        return StartsWithSentinel(reply.AsSpan().TrimStart());
     }
+
+    /// <summary>The whole-word rule of <see cref="IsNoAnswer"/> for text already trimmed at the start (shared with the stream hold-back).</summary>
+    internal static bool StartsWithSentinel(ReadOnlySpan<char> trimmed) =>
+        trimmed.StartsWith(Sentinel, StringComparison.Ordinal)
+        && (trimmed.Length == Sentinel.Length || !(char.IsLetterOrDigit(trimmed[Sentinel.Length]) || trimmed[Sentinel.Length] == '_'));
 
     /// <summary>
     /// The sentinel gives the insufficient-information answer in the question's language (whatever else, even a valid marker, follows it).

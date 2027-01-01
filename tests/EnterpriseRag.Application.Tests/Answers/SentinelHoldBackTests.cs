@@ -14,7 +14,8 @@ public sealed class SentinelHoldBackTests
 
         var decisions = new[] { hold.Push("NO_"), hold.Push("ANS"), hold.Push("WER") };
 
-        Assert.Equal([HoldBackKind.Pending, HoldBackKind.Pending, HoldBackKind.Sentinel], decisions.Select(d => d.Kind));
+        Assert.Equal([HoldBackKind.Pending, HoldBackKind.Pending, HoldBackKind.Pending], decisions.Select(d => d.Kind));
+        Assert.Equal(HoldBackKind.Sentinel, hold.Complete().Kind); // the whole word is complete only when the next character or the end arrives
         Assert.All(decisions, d => Assert.Equal(string.Empty, d.Text));
     }
 
@@ -39,10 +40,11 @@ public sealed class SentinelHoldBackTests
     {
         var hold = new SentinelHoldBack();
 
-        var decisions = new[] { hold.Push("  \n"), hold.Push("NO_ANSWER") };
+        var decisions = new[] { hold.Push("  \n"), hold.Push("NO_ANSWER"), hold.Push(": none") };
 
         Assert.Equal(HoldBackKind.Pending, decisions[0].Kind);
-        Assert.Equal(HoldBackKind.Sentinel, decisions[1].Kind);
+        Assert.Equal(HoldBackKind.Pending, decisions[1].Kind);
+        Assert.Equal(HoldBackKind.Sentinel, decisions[2].Kind);
     }
 
     [Fact]
@@ -102,5 +104,72 @@ public sealed class SentinelHoldBackTests
     public void HoldBack_ToString_DoesNotPrintText()
     {
         Assert.DoesNotContain("SECRET", new HoldBackDecision(HoldBackKind.Release, "SECRET").ToString());
+    }
+
+    [Fact]
+    public void HoldBack_LowerCaseSentinel_IsNotTheSentinel_AndIsReleasedInOrder()
+    {
+        var hold = new SentinelHoldBack();
+
+        var all = new[] { hold.Push("no_"), hold.Push("answer") };
+
+        Assert.Equal(HoldBackKind.Release, all[0].Kind); // the first character already diverges (case-sensitive)
+        Assert.Equal("no_answer", Released(all));
+    }
+
+    [Theory]
+    [InlineData(": لا توجد معلومات")]
+    [InlineData(" [1]")]
+    [InlineData(".")]
+    [InlineData("\n")]
+    public void HoldBack_SentinelFollowedByANonWordCharacter_IsTheSentinel(string next)
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_ANSWER").Kind);
+
+        var decision = hold.Push(next);
+
+        Assert.Equal((HoldBackKind.Sentinel, string.Empty), (decision.Kind, decision.Text));
+    }
+
+    [Theory]
+    [InlineData("ING")]
+    [InlineData("2")]
+    [InlineData("_X")]
+    [InlineData("ـ")] // a letter of any script continues the word
+    public void HoldBack_SentinelContinuedByAWordCharacter_IsReleasedWithAllTheText(string next)
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("NO_ANSWER").Kind);
+
+        var decision = hold.Push(next);
+
+        Assert.Equal((HoldBackKind.Release, "NO_ANSWER" + next), (decision.Kind, decision.Text));
+    }
+
+    [Fact]
+    public void HoldBack_SentinelThenTheEndOfTheStream_IsTheSentinel()
+    {
+        var hold = new SentinelHoldBack();
+        Assert.Equal(HoldBackKind.Pending, hold.Push("  NO_ANSWER").Kind);
+
+        Assert.Equal((HoldBackKind.Sentinel, string.Empty), (hold.Complete().Kind, hold.Complete().Text));
+    }
+
+    [Fact]
+    public void HoldBack_AgreesWithIsNoAnswer_ForEverySplitOfTheSameReply()
+    {
+        foreach (var reply in new[] { "NO_ANSWER", " NO_ANSWER [1]", "NO_ANSWERING", "no_answer", "NO_ANSWER_2", "NO_ANS", "NO_ANSWER\u0627", "Yes [1]" })
+        {
+            for (var split = 0; split <= reply.Length; split++)
+            {
+                var hold = new SentinelHoldBack();
+                var kinds = new[] { hold.Push(reply[..split]), hold.Push(reply[split..]), hold.Complete() };
+                var sentinel = kinds.Any(d => d.Kind == HoldBackKind.Sentinel);
+
+                Assert.Equal(AnswerText.IsNoAnswer(reply), sentinel);
+                Assert.Equal(sentinel ? string.Empty : reply, Released(kinds));
+            }
+        }
     }
 }

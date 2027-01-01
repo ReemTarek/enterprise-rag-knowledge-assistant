@@ -11,7 +11,8 @@ namespace EnterpriseRag.Infrastructure.Ai;
 /// <see cref="OllamaChatCompletionService.OpenStreamAsync"/> after the chat slot is taken: nothing is sent until the first
 /// <see cref="ReadAsync"/>. Two deadlines end it with <c>timeout</c>: the total one (<see cref="OllamaOptions.TimeoutSeconds"/>, counted from
 /// construction, so the wait between open and first read counts) and the idle one (<see cref="OllamaOptions.ChatIdleTimeoutSeconds"/> without a
-/// line from the model; time the consumer spends between pieces does not count). The request is sent once. Disposing aborts the HTTP call and
+/// line from the model, measured from the moment the response headers arrive, so connecting and a cold model load fall under the total deadline
+/// only; time the consumer spends between pieces does not count). The request is sent once. Disposing aborts the HTTP call and
 /// releases the slot, once. No request or response text ever reaches an exception message or a log.
 /// </summary>
 internal sealed class OllamaChatStream : IChatStream
@@ -47,20 +48,27 @@ internal sealed class OllamaChatStream : IChatStream
             throw new InvalidOperationException("A chat stream can be read once.");
         }
 
+        var linked = LinkedToken(ct);
         CancellationTokenSource? idle = null;
-        CancellationTokenSource? linked = null;
         IAsyncEnumerator<OllamaChatResponse?>? lines = null;
         try
         {
-            linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _aborted.Token, _deadline.Token);
-            idle = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
-            var token = idle.Token;
             var stripper = new StreamingThinkStripper();
             var done = false;
 
-            idle.CancelAfter(_idleTimeout);
-            _response = await Guarded(() => _client.OpenStreamAsync("api/chat", _body, FailureReasonCodes.ChatUnavailable, token), ct);
-            lines = JsonSerializer.DeserializeAsyncEnumerable<OllamaChatResponse>(_response, topLevelValues: true, ReadOptions, token)
+            // Connecting and waiting for the response headers (a cold model load) are bounded by the total deadline only; the idle timer
+            // starts once the model has answered, because "idle" means silence between chunks.
+            var response = await Guarded(() => _client.OpenStreamAsync("api/chat", _body, FailureReasonCodes.ChatUnavailable, linked.Token), ct);
+            Interlocked.Exchange(ref _response, response);
+            if (Volatile.Read(ref _disposed) == 1)
+            {
+                response.Dispose(); // DisposeAsync ran while the headers were on their way and did not see the response
+                throw new OperationCanceledException();
+            }
+
+            idle = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            var token = idle.Token;
+            lines = JsonSerializer.DeserializeAsyncEnumerable<OllamaChatResponse>(response, topLevelValues: true, ReadOptions, token)
                 .GetAsyncEnumerator(token);
 
             while (!done)
@@ -119,7 +127,9 @@ internal sealed class OllamaChatStream : IChatStream
         {
             _aborted.Cancel(); // ends a read that is waiting on the model
             _deadline.Cancel();
-            _response?.Dispose();
+            Volatile.Read(ref _response)?.Dispose();
+            _aborted.Dispose();
+            _deadline.Dispose();
         }
         finally
         {
@@ -127,6 +137,18 @@ internal sealed class OllamaChatStream : IChatStream
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private CancellationTokenSource LinkedToken(CancellationToken ct)
+    {
+        try
+        {
+            return CancellationTokenSource.CreateLinkedTokenSource(ct, _aborted.Token, _deadline.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new OperationCanceledException(); // disposed between the check above and here
+        }
     }
 
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };

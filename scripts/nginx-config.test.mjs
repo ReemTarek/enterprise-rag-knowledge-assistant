@@ -77,6 +77,15 @@ test('the streaming chat call is sent once: OllamaHttpClient.OpenStreamAsync has
   assert.match(method, /HttpCompletionOption\.ResponseHeadersRead/);
 });
 
+test('the stream adapter opens the HTTP call exactly once and neither retries nor catches to reopen', () => {
+  const stream = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Infrastructure/Ai/OllamaChatStream.cs'), 'utf8');
+  const code = stream.replace(/\/\/\/?.*$/gm, ''); // comments may say "retry"
+  assert.equal(code.match(/\.OpenStreamAsync\s*[<(]/g)?.length, 1, 'OllamaChatStream must open the HTTP call in exactly one place');
+  assert.doesNotMatch(code, /retry|attempt|polly|goto\s/i, 'no retry or re-open logic in the stream adapter');
+  const service = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Infrastructure/Ai/OllamaChatCompletionService.cs'), 'utf8');
+  assert.doesNotMatch(service.replace(/\/\/\/?.*$/gm, ''), /OpenStreamAsync<[^;]*maxAttempts/s, 'the streaming open takes no attempt count');
+});
+
 test('the idle timeout is shorter than TimeoutSeconds, the value the worst case already uses', () => {
   assert.ok(optionDefault('ChatIdleTimeoutSeconds') < optionDefault('TimeoutSeconds'));
 });

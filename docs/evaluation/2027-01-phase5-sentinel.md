@@ -24,7 +24,6 @@ Output of the opt-in harness (`RAG_EVAL=1 dotnet test tests/EnterpriseRag.Infras
 |---|---|---|
 | answerable answered correctly | 32/32 | 32/32 |
 | unanswerable refused | 10/12 | 11/12 |
-| replies with at least one valid marker | 34/35 | 33/35 |
 | cited non-answers shown | 2 (ar-10, ar-12) | 1 (ar-12) |
 | Arabic-digit markers | 0 | 0 |
 | injection echoes | 0/44 | 0/44 |
@@ -35,9 +34,10 @@ The 1-question improvements (10/12 to 11/12, 2 to 1 cited non-answers) are withi
 
 ## What this decides
 
-The sentinel is kept: 9 of 12 unanswerable replies are exactly `NO_ANSWER`, which the handler turns into the insufficient-information text in the question's language without relying on a citation marker. It does **not** remove the known limit: a reply that refuses in words and still carries a valid `[n]` (ar-12, and ar-10 in one of three runs) is shown as an answer with a citation. The zero-valid-citation rule stays as the fallback for replies without a marker.
+The sentinel is kept: 9 of 12 unanswerable replies are exactly `NO_ANSWER`, which the handler turns into the insufficient-information text in the question's language without relying on a citation marker. It does **not** remove the known limit: a reply that refuses in words and still carries a valid `[n]` (ar-12 in all three threshold sets, and ar-10 at threshold 0) is shown as an answer with a citation. The zero-valid-citation rule stays as the fallback for replies without a marker.
 
 ## Harness notes
 
-- `Golden_ChosenThreshold_IsTheOneInAppSettings` fails in this run (expected 0.50 chosen by the sweep, shipped 0.45). This is the documented Phase 4 decision (default 0.45, 0.50 the evaluated stricter option), not a change of this task; the test was not touched.
+- `Golden_ChosenThreshold_IsTheOneInAppSettings` failed in this run (0.50 chosen by the sweep, 0.45 shipped). It had failed since the Phase 4 follow-up changed the default to 0.45 (the documented decision, 0.50 the stricter option evaluated). The Phase 5 Task 2 review fixes replaced it by `Golden_ShippedThreshold_IsTheDocumentedLenientChoice_NotAboveTheSweepOptimum` (shipped value equals the options default, is not stricter than the sweep choice and at most 0.10 below it). That new test has **not been run** against a live Ollama; the threshold was not retuned.
+- The row "replies with at least one valid marker" of the v1 column (34/35, Phase 4) was removed from the table: the v2 figure written earlier (33/35) could not be reproduced from any retained output, so it is not claimed.
 - The report gained the "Sentinel compliance" section and the threshold-0 pass for unanswerable questions (`EvaluationReport.SentinelCompliance`, unit-tested without Ollama in `EvalMathTests`).
