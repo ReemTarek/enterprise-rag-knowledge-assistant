@@ -1,7 +1,7 @@
 # Project Progress
 
 ## Current phase
-**Phase 3 (documents) complete on branch `phase-3-documents`, pending the merge decision (not merged to `main`); containerization merged to `main`.** Task 1 (self-hosted fonts, CSP-friendly
+**Phases 1 to 4 are merged to `main` (Phase 4, RAG and grounded answers through the API, merged as 6f089ca). Phase 5 (conversations, streaming, chat UI) is in design. The Phase 3 detail below is kept as history.** Task 1 (self-hosted fonts, CSP-friendly
 build, translation preload; plan `docs/superpowers/plans/2026-12-16-phase3-documents.md`). Task 1: Roboto / Noto Sans
 Arabic / Material Symbols from npm (OFL), no inline script and no third-party origin in the production build
 (`npm run check:build-csp`), icons via `MatIconRegistry`, active language preloaded before first render, new

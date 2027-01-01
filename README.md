@@ -14,8 +14,8 @@ documents with source citations, using local models (Ollama) so that no data lea
 | 2a | Backend: identity (JWT + rotating refresh cookie), users, knowledge bases, membership, authorization, rate limiting | Done, merged |
 | 2b | Angular client: sign-in, forced password change, knowledge bases and members, admin users, i18n/RTL, accessibility, full-stack Playwright E2E | Done, merged to `main` |
 | Containerization | Docker images and a one-command local deployment, CI smoke test, this documentation | Done on `feature/containerization` |
-| 3 | Documents: upload, storage, versions, lifecycle | In progress on `phase-3-documents` (fonts/CSP work done; not merged) |
-| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), golden-set evaluation, access matrix on real SQL and Qdrant | Implemented on `phase-4-rag` (evaluation measured on a 44-question smoke set; not merged) |
+| 3 | Documents: upload, storage, versions, lifecycle | Done and merged to `main` |
+| 4 | RAG: indexing in the Worker, retrieval, grounded answers with citations (API: `POST /api/knowledge-bases/{id}/answer`; no UI yet), golden-set evaluation, access matrix on real SQL and Qdrant | Done and merged to `main` (evaluation measured on a 44-question smoke set) |
 | 5+ | Chat UI, production hardening | Planned |
 
 Details, commit lists and known issues: [docs/PROJECT_PROGRESS.md](docs/PROJECT_PROGRESS.md) and
