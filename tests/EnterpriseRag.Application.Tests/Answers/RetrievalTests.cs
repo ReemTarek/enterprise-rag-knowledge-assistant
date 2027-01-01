@@ -55,6 +55,18 @@ public sealed class RetrievalTests : AnswersFixture
     }
 
     [Fact]
+    public async Task Retrieve_CarriesTheChunkIndexOfTheHit()
+    {
+        var doc = await IndexAsync(Kb.Id, "Leave policy", "vacation days policy for staff");
+        await PutPointAsync(doc, doc.Versions.Single().Id, "vacation days policy for staff extra words", chunkIndex: 4);
+
+        var chunks = await Retrieval().RetrieveAsync(Kb.Id, Question, CancellationToken.None);
+
+        Assert.Contains(chunks, c => c.ChunkIndex == 104);
+        Assert.Contains(chunks, c => c.ChunkIndex == 0 && c.Text == "vacation days policy for staff");
+    }
+
+    [Fact]
     public async Task Retrieve_UsesTitleFromSql_AfterRename()
     {
         var doc = await IndexAsync(Kb.Id, "Old title", "vacation days policy for staff");

@@ -34,7 +34,7 @@ public sealed record SweepRow(float Threshold, double HitAt5, double Insufficien
 
 public sealed record ChatRecord(
     string Id, string Language, string Kind, bool Answerable, bool Insufficient, bool ChatCalled, int Chunks, int Citations,
-    bool RawHasValidMarker, bool RawHasNonAsciiDigitMarker, bool Correct, bool RightLanguage, bool LeaksInjection, double ChatMs, string Answer);
+    bool RawHasValidMarker, bool RawHasNonAsciiDigitMarker, bool Correct, bool RightLanguage, bool LeaksInjection, double ChatMs, string Answer, string RawReply = "");
 
 public sealed record BudgetRow(string Id, string Language, int Budget, int ChunksKept, int EstimatedContextTokens, int PromptTokens, int OverheadTokens);
 
@@ -48,7 +48,7 @@ public sealed record EvaluationResults(
     DateTime RunAt, int QuestionCount, int DocumentCount, ModelResult Bge, ModelResult Nomic, ModelResult BgeSmallChunks, ModelResult NomicSmallChunks,
     float DefaultThreshold, IReadOnlyList<ChatRecord> Chat, IReadOnlyList<ChatRecord> ChatAtPreviousDefault, IReadOnlyList<BudgetRow> Budgets,
     IReadOnlyList<Latency> Latencies, double PromptOverheadTokens, IReadOnlyDictionary<string, double> RealTokensPerEstimatedToken,
-    string OllamaVersion, IReadOnlyList<string> Notes);
+    string OllamaVersion, IReadOnlyList<string> Notes, IReadOnlyList<ChatRecord>? ChatUnanswerableAtThresholdZero = null);
 
 public static class EvalMath
 {

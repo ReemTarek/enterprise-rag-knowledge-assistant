@@ -9,7 +9,7 @@ namespace EnterpriseRag.Application.Answers;
 /// <summary>One validated chunk. Title and version number come from SQL; text comes from the vector payload (the only copy of it).</summary>
 public sealed record RetrievedChunk(
     Guid ChunkId, Guid DocumentId, string DocumentTitle, Guid VersionId, int VersionNumber, string Text,
-    int? PageStart, int? PageEnd, string? Heading, float Score);
+    int? PageStart, int? PageEnd, string? Heading, float Score, int ChunkIndex = 0);
 
 /// <summary>
 /// Finds the chunks a caller may answer from. The vector index is a search aid, not an authority:
@@ -92,7 +92,7 @@ public sealed class RetrievalService(
 
             result.Add(new RetrievedChunk(
                 hit.Id, document.Id, document.Title, version.Id, version.VersionNumber, hit.Payload.Text,
-                hit.Payload.PageStart, hit.Payload.PageEnd, hit.Payload.Heading, hit.Score));
+                hit.Payload.PageStart, hit.Payload.PageEnd, hit.Payload.Heading, hit.Score, hit.Payload.ChunkIndex));
             if (result.Count == rag.TopK)
             {
                 break;

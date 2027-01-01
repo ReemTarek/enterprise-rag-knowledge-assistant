@@ -1,5 +1,6 @@
 using System.Text;
 using EnterpriseRag.Application.Abstractions;
+using EnterpriseRag.Application.Common;
 
 namespace EnterpriseRag.Application.Tests.Fakes;
 
@@ -121,6 +122,9 @@ public sealed class ScriptedChatService : IChatCompletionService
 {
     private readonly Queue<string> _replies = new();
     private int _callCount;
+    private int _opened;
+    private int _disposed;
+    private readonly Queue<string[]> _streamPieces = new();
 
     public Func<ChatCompletionRequest, string>? Handler { get; set; }
 
@@ -138,6 +142,99 @@ public sealed class ScriptedChatService : IChatCompletionService
         }
 
         return this;
+    }
+
+    /// <summary>Streams opened / disposed through <see cref="OpenStreamAsync"/> (the slot is held between the two).</summary>
+    public int OpenedStreams => Volatile.Read(ref _opened);
+
+    public int DisposedStreams => Volatile.Read(ref _disposed);
+
+    /// <summary>Pauses every stream after its first piece until set (to cancel or dispose mid-stream).</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <summary>When set, a stream throws this after that many pieces (0 = before the first piece).</summary>
+    public int? FailAfterPieces { get; set; }
+
+    /// <summary>Scripted pieces for the next streams (one array per stream); otherwise the scripted reply in 3-character pieces.</summary>
+    public ScriptedChatService EnqueueStream(params string[] pieces)
+    {
+        _streamPieces.Enqueue(pieces);
+        return this;
+    }
+
+    public Task<IChatStream> OpenStreamAsync(ChatCompletionRequest request, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _callCount);
+        lock (Requests)
+        {
+            Requests.Add(request);
+        }
+
+        if (FailWith is ServiceBusyException)
+        {
+            throw FailWith;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        string[] pieces;
+        if (_streamPieces.Count > 0)
+        {
+            pieces = _streamPieces.Dequeue();
+        }
+        else
+        {
+            var text = Handler is not null
+                ? Handler(request)
+                : _replies.Count > 0
+                    ? _replies.Dequeue()
+                    : throw new InvalidOperationException("ScriptedChatService has no scripted reply left.");
+            pieces = Enumerable.Range(0, (text.Length + 2) / 3).Select(i => text.Substring(i * 3, Math.Min(3, text.Length - (i * 3)))).ToArray();
+        }
+
+        Interlocked.Increment(ref _opened);
+        return Task.FromResult<IChatStream>(new ScriptedStream(this, pieces, FailWith is ServiceBusyException ? null : FailWith));
+    }
+
+    private sealed class ScriptedStream(ScriptedChatService owner, string[] pieces, Exception? failWith) : IChatStream
+    {
+        private int _isDisposed;
+
+        public async IAsyncEnumerable<string> ReadAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            var index = 0;
+            if (failWith is not null && (owner.FailAfterPieces ?? 0) == 0)
+            {
+                throw failWith;
+            }
+
+            foreach (var piece in pieces)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (index == 1 && owner.Gate is { } gate)
+                {
+                    await gate.Task.WaitAsync(ct);
+                }
+
+                yield return piece;
+                index++;
+                if (failWith is not null && owner.FailAfterPieces == index)
+                {
+                    throw failWith;
+                }
+            }
+
+            await Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _isDisposed, 1) == 0)
+            {
+                Interlocked.Increment(ref owner._disposed);
+            }
+
+            return ValueTask.CompletedTask;
+        }
     }
 
     public Task<ChatCompletionResult> CompleteAsync(ChatCompletionRequest request, CancellationToken ct)

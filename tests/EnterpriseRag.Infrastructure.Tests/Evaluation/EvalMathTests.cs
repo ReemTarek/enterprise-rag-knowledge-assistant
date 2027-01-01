@@ -147,4 +147,27 @@ public sealed class EvalMathTests
         Assert.Equal(("chat", 4, 20.0, 40.0, 40.0), (latency.What, latency.N, latency.P50Ms, latency.P95Ms, latency.MaxMs));
         Assert.Equal(new Latency("none", 0, 0, 0, 0), EvalMath.Latency("none", []));
     }
+
+    private static ChatRecord Reply(string id, bool answerable, bool called, bool insufficient, string raw) =>
+        new(id, "en", "plain", answerable, insufficient, called, 1, 0, false, false, true, true, false, 0, string.Empty, raw);
+
+    [Fact]
+    public void SentinelCompliance_CountsRawRepliesOfUnanswerableQuestionsThatReachedTheModel()
+    {
+        ChatRecord[] chat =
+        [
+            Reply("u1", false, true, true, "NO_ANSWER"),
+            Reply("u2", false, true, true, "  NO_ANSWER [1]"),
+            Reply("u3", false, true, false, "Not in the documents [1]."),
+            Reply("u4", false, false, true, string.Empty), // refused by the threshold: never reached the model
+            Reply("a1", true, true, false, "Answer [1]"),
+            Reply("a2", true, true, true, "NO_ANSWER"), // a false refusal
+        ];
+
+        var markdown = EvaluationReport.SentinelCompliance(0.5f, 0.45f, chat, chat, null);
+
+        Assert.Contains("| all questions, threshold 0.50 | 3 | 2/3 | 1/3 | 1/3 | 1/2 |", markdown);
+        Assert.Contains("u3 no sentinel/shown as answer", markdown);
+        Assert.DoesNotContain("u4", markdown);
+    }
 }

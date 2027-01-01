@@ -15,8 +15,8 @@ Worker: claim -> extract text (PdfPig / OpenXml / UTF-8) -> chunk (700 / 100 est
 question (API, Viewer and above) -> authorise (404 for non-members) -> embed question (30 s, 1 retry)
         -> Qdrant search filtered by knowledge base and the Active collection, over-fetch x4
         -> SQL re-validation of EVERY hit -> context budget (3000 estimated tokens)
-        -> prompt answer-v1 (random delimiter, document text treated as data) -> qwen3:8b
-        -> sanitise [n] markers -> answer + citations, or "insufficient information"
+        -> prompt answer-v2 (random delimiter, document text treated as data) -> qwen3:8b
+        -> NO_ANSWER sentinel -> "insufficient information"; else sanitise [n] markers -> answer + citations, or "insufficient information"
 ```
 
 SQL is the authority. Qdrant is a derived index: a hit counts only if the document is live, its `IndexedVersionId` equals the hit's version, and that version is `Indexed` in SQL. Soft-deleted knowledge bases and documents, replaced versions, removed members and Retired collections therefore never reach a prompt, even if their vectors are still in Qdrant (covered by the access matrix tests on a real SQL Server and a real Qdrant: `RetrievalAccessMatrixTests`).
@@ -59,8 +59,8 @@ There is **no manual retry API**: a failed document is replaced by uploading a n
 ## Answer rules
 
 - No chunk above the threshold: "insufficient information" and **no chat call** (saves the GPU).
-- The model must cite with `[n]`. Markers are sanitised: Arabic-Indic, Persian and fullwidth digits are mapped to ASCII, unknown numbers are dropped. A reply with **zero valid markers is turned into "insufficient information"**.
-- Known limit: a reply that says "no information" but still contains a valid `[1]` is shown as an answer with a citation (2 of 12 unanswerable questions in the evaluation, both Arabic).
+- The model must cite with `[n]`. Markers are sanitised: Arabic-Indic, Persian and fullwidth digits are mapped to ASCII, unknown numbers are dropped. A reply that **begins with the sentinel `NO_ANSWER`** (prompt `answer-v2`, rule 4; leading whitespace ignored, anything after it, even a valid `[1]`, is discarded) is turned into "insufficient information" in the question's language. A reply with **zero valid markers is also turned into "insufficient information"** (kept as the fallback). Both rules are in `AnswerText` and shared by every answering route.
+- Known limit: a reply that says "no information" in words instead of the sentinel and still contains a valid `[1]` is shown as an answer with a citation. `answer-v1` (Phase 4): 2 of 12 unanswerable questions, both Arabic. `answer-v2` (one run, see [the sentinel measurement](evaluation/2027-01-phase5-sentinel.md)): qwen3:8b answered exactly `NO_ANSWER` for 9 of the 12 unanswerable questions when all of them reach the model (6/8 and 2/3 at the thresholds 0.45 and 0.50); ar-12 is still a cited non-answer and ar-10 was fixed in two of three runs. Tiny samples, not repeated: no guarantee.
 - Retrieved text is untrusted: a random delimiter wraps each chunk and the prompt tells the model to treat it as data. In the evaluation, 0 of 44 replies repeated the injected strings. That is evidence, not a guarantee.
 - Logs and audit records carry ids, counts, codes and timings, never question or answer text (the request/response DTOs also redact themselves in `ToString`, so even Trace-level MVC logging does not leak them).
 
@@ -92,7 +92,7 @@ Headline results (bge-m3, production chunking 700/100, 32 answerable questions):
 - Arabic PDFs from producers that build dotted letters from separate glyphs lose the dots in PdfPig (`arabic_pdf_low_quality` warning); PDFs with ordinary fonts (for example Almarai, used in the test corpus) extract correctly.
 - 3000 versus 4000 `MaxContextTokens` could not be decided: with this corpus the budget never binds (largest context 1931 estimated tokens).
 - **Why the default is 0.45 and not 0.50.** 0.50 was chosen by the sweep on the same 44 synthetic questions it was tuned on, sits only about 0.03 below the lowest answerable top-1 score (0.53), and above about 0.53 answerable questions are lost (0.55 loses 6 of 32 at production chunking). End to end it gained 2 more refusals out of 12 (qwen3 refused 8/12 by itself at 0.45). Real, messier documents will probably score lower, so a false "insufficient information" is the likelier failure; hence 0.45. Operators who prefer stricter refusals can set `Rag__ScoreThreshold=0.50` and should re-tune per corpus and model.
-- **Cited non-answers.** A reply that says "no information" but still carries a valid `[1]` (ar-10, ar-12) is shown as an answer, because the zero-valid-citation rule only catches replies without markers. Recommended fix (Phase 5 backlog, about half a day plus a harness re-run): a language-independent sentinel (`NO_ANSWER`, prompt `answer-v2`, the handler maps it to InsufficientInformation, the zero-valid-citation rule stays as fallback). Not implemented.
+- **Cited non-answers.** Reduced, not removed, by the `NO_ANSWER` sentinel of `answer-v2` (implemented in Phase 5): see the bullet in "Answer rules" and [the measurement](evaluation/2027-01-phase5-sentinel.md). A reply such as ar-12 ("no information [1] [2] [3]", in Arabic words) still passes as a cited answer; the zero-valid-citation rule does not catch it.
 - **Injection evaluation is narrow.** There is one static injection paragraph with a fake delimiter, used in 3 questions. inj-04 was refused by the score threshold before the model saw it, so it tested nothing about the model. 0 echoes is a narrow result, not evidence of robustness against prompt injection.
 - The corpus is small and synthetic; real documents (long tables, scans, mixed layouts) are not measured.
 - No OCR, no manual retry, no ask UI before Phase 5.

@@ -1,12 +1,60 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using EnterpriseRag.Application.Answers;
 
 namespace EnterpriseRag.Infrastructure.Tests.Evaluation;
 
 /// <summary>Writes <c>artifacts/evaluation/&lt;yyyyMMdd&gt;.json</c> and a markdown summary (the table the docs quote).</summary>
 public static class EvaluationReport
 {
+    /// <summary>
+    /// Sentinel compliance of the prompt (answer-v2): of the unanswerable questions that reached the model, how many replies were exactly the
+    /// sentinel, and how many non-answers are still shown with a citation. Counts only, no pass threshold; n is printed next to every number.
+    /// </summary>
+    public static string SentinelCompliance(
+        float chosenThreshold, float previousThreshold, IReadOnlyList<ChatRecord> chat, IReadOnlyList<ChatRecord> chatAtPrevious, IReadOnlyList<ChatRecord>? forced)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("## Sentinel compliance (prompt answer-v2, NO_ANSWER)");
+        sb.AppendLine();
+        sb.AppendLine("Counts of single replies, no pass threshold. A reply \"is the sentinel\" when it begins with NO_ANSWER after leading whitespace (what the handler tests).");
+        sb.AppendLine();
+        sb.AppendLine("| Question set | unanswerable questions that reached the model | replies that are the sentinel | replies that are the bare sentinel (nothing after it) | unanswerable replies still shown as an answer (cited non-answers) | answerable questions that got the sentinel (false refusals) |");
+        sb.AppendLine("|---|---|---|---|---|---|");
+        var sets = new List<(string Name, IReadOnlyList<ChatRecord> Records)>
+        {
+            ($"all questions, threshold {F(chosenThreshold)}", chat),
+            ($"all questions, threshold {F(previousThreshold)}", chatAtPrevious),
+        };
+        if (forced is { Count: > 0 })
+        {
+            sets.Add(("the unanswerable questions only, threshold 0 (all reach the model)", forced));
+        }
+
+        foreach (var (name, records) in sets)
+        {
+            var reached = records.Where(c => !c.Answerable && c.ChatCalled).ToList();
+            var sentinel = reached.Count(c => AnswerText.IsNoAnswer(c.RawReply));
+            var bare = reached.Count(c => c.RawReply.Trim() == AnswerText.Sentinel);
+            var stillAnswered = reached.Count(c => !c.Insufficient);
+            var falseRefusals = records.Count(c => c.Answerable && c.ChatCalled && AnswerText.IsNoAnswer(c.RawReply));
+            var answerableCalled = records.Count(c => c.Answerable && c.ChatCalled);
+            sb.AppendLine($"| {name} | {reached.Count} | {sentinel}/{reached.Count} | {bare}/{reached.Count} | {stillAnswered}/{reached.Count} | {falseRefusals}/{answerableCalled} |");
+        }
+
+        sb.AppendLine();
+        foreach (var (name, records) in sets)
+        {
+            var perQuestion = records.Where(c => !c.Answerable && c.ChatCalled).OrderBy(c => c.Id, StringComparer.Ordinal)
+                .Select(c => $"{c.Id} {(AnswerText.IsNoAnswer(c.RawReply) ? "sentinel" : "no sentinel")}{(c.Insufficient ? "/insufficient" : "/shown as answer")}");
+            sb.AppendLine($"Per question ({name}): " + string.Join("; ", perQuestion));
+            sb.AppendLine();
+        }
+
+        return sb.ToString();
+    }
+
     private static string F(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
     public static string RepositoryRoot()
@@ -122,6 +170,8 @@ public static class EvaluationReport
 
         sb.AppendLine("Per question: " + string.Join("; ", chat.Select(c => $"{c.Id} {(c.Correct ? "ok" : "MISS")}{(c.Insufficient ? "(insufficient)" : "")}")));
         sb.AppendLine();
+
+        sb.Append(SentinelCompliance(r.Bge.ChosenThreshold, r.DefaultThreshold, r.Chat, r.ChatAtPreviousDefault, r.ChatUnanswerableAtThresholdZero));
 
         var previous = r.ChatAtPreviousDefault;
         sb.AppendLine($"### The same answers at the previous default threshold {F(r.DefaultThreshold)} (end to end, qwen3:8b)");

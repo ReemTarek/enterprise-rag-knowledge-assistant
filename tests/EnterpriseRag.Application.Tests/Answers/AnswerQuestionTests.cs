@@ -189,6 +189,51 @@ public sealed class AnswerQuestionTests : AnswersFixture
     }
 
     [Theory]
+    [InlineData("NO_ANSWER")]
+    [InlineData("  NO_ANSWER\n")]
+    [InlineData("NO_ANSWER [1]")]
+    [InlineData("\n  NO_ANSWER [1]")]
+    [InlineData("NO_ANSWER: لا توجد معلومات [1]")]
+    public async Task Answer_ModelRepliesNoAnswer_ReturnsInsufficientInQuestionLanguage_EvenWithAValidMarker(string modelReply)
+    {
+        await SeedAsync();
+        Chat.Enqueue(modelReply);
+
+        var answer = await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.True(answer.InsufficientInformation);
+        Assert.Empty(answer.Citations);
+        Assert.Equal(AnswerQuestionHandler.InsufficientText("en"), answer.Answer);
+    }
+
+    [Fact]
+    public async Task Answer_ModelRepliesNoAnswer_ToAnArabicQuestion_GetsTheArabicText()
+    {
+        await IndexAsync(Kb.Id, "سياسة الإجازات", "يحصل الموظفون على خمسة وعشرين يوم إجازة سنوية");
+        Chat.Enqueue("NO_ANSWER [1]");
+
+        var answer = await Answers().HandleAsync(Ask("كم يوم إجازة سنوية يحصل الموظفون؟"), CancellationToken.None);
+
+        Assert.True(answer.InsufficientInformation);
+        Assert.Equal("ar", answer.Language);
+        Assert.Equal(AnswerQuestionHandler.InsufficientText("ar"), answer.Answer);
+        Assert.Equal(1, Chat.CallCount);
+    }
+
+    [Fact]
+    public async Task Answer_NoAnswerInTheMiddleOfARealAnswer_IsNotTheSentinel()
+    {
+        await SeedAsync();
+        Chat.Enqueue("The policy never says NO_ANSWER, you have 25 vacation days [1].");
+
+        var answer = await Answers().HandleAsync(Ask(), CancellationToken.None);
+
+        Assert.False(answer.InsufficientInformation);
+        Assert.Single(answer.Citations);
+        Assert.Contains("25 vacation days", answer.Answer);
+    }
+
+    [Theory]
     [InlineData("You have 25 days.")] // no marker at all
     [InlineData("You have 25 days [9].")] // only an unknown marker
     [InlineData("You have 25 days [0].")]

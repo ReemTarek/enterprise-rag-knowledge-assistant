@@ -69,6 +69,13 @@ public sealed class OllamaOptions : IValidatableObject
             ? seconds
             : KeepAlive;
 
+    /// <summary>
+    /// Longest silence of the model inside a streaming chat call (no line for this long ends the stream with a <c>timeout</c>); the total
+    /// length of the stream is still bounded by <see cref="TimeoutSeconds"/>, so the reverse-proxy worst case does not change.
+    /// </summary>
+    [Range(1, 600)]
+    public int ChatIdleTimeoutSeconds { get; set; } = 60;
+
     /// <summary>Per-attempt timeout of a query embedding (an interactive question), much shorter than <see cref="TimeoutSeconds"/>.</summary>
     [Range(1, 600)]
     public int QueryTimeoutSeconds { get; set; } = 30;

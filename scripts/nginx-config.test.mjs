@@ -55,3 +55,28 @@ test('the worst-case model assumes exactly one chat attempt: the chat adapter mu
   const chat = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Infrastructure/Ai/OllamaChatCompletionService.cs'), 'utf8');
   assert.match(chat, /PostAsync<OllamaChatRequest, OllamaChatResponse>\([^;]*maxAttempts:\s*1/s, 'chat must be sent with maxAttempts: 1');
 });
+
+/** Text of one method: from its signature to the matching closing brace. */
+const methodText = (source, signature) => {
+  const start = source.indexOf(signature);
+  assert.ok(start >= 0, `${signature} not found`);
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  assert.fail(`${signature} has no closing brace`);
+};
+
+test('the streaming chat call is sent once: OllamaHttpClient.OpenStreamAsync has no retry loop', () => {
+  const client = readFileSync(path.join(repoRoot, 'src/EnterpriseRag.Infrastructure/Ai/OllamaHttpClient.cs'), 'utf8');
+  const method = methodText(client, 'public async Task<Stream> OpenStreamAsync<TRequest>(');
+  assert.doesNotMatch(method, /attempt/i, 'the streaming call must not loop or count attempts');
+  assert.doesNotMatch(method, /\b(for|while)\s*\(/, 'the streaming call must not loop');
+  assert.match(method, /HttpCompletionOption\.ResponseHeadersRead/);
+});
+
+test('the idle timeout is shorter than TimeoutSeconds, the value the worst case already uses', () => {
+  assert.ok(optionDefault('ChatIdleTimeoutSeconds') < optionDefault('TimeoutSeconds'));
+});

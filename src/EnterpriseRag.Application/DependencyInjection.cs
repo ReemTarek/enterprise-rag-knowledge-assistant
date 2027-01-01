@@ -90,6 +90,7 @@ public static class DependencyInjection
         services.AddIndexConfiguration();
         services.AddScoped<RetrievalService>();
         services.AddSingleton<PromptBuilder>();
+        services.AddScoped<AnswerPreparer>();
         services.AddScoped<AnswerQuestionHandler>();
         return services;
     }

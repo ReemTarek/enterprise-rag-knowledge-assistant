@@ -88,6 +88,8 @@ public sealed class RecordingChat(IChatCompletionService inner) : IChatCompletio
         LastReply = result.Text;
         return result;
     }
+
+    public Task<IChatStream> OpenStreamAsync(ChatCompletionRequest request, CancellationToken ct) => inner.OpenStreamAsync(request, ct);
 }
 
 /// <summary>
@@ -255,6 +257,9 @@ public static class EvaluationRunner
 
         var (chat, chatLatency) = await AnswerAllAsync(bge, threshold);
         var (chatAtDefault, _) = await AnswerAllAsync(bge, defaultThreshold); // the previous default, for the comparison
+        // Sentinel compliance needs unanswerable questions that actually reach the model; at the shipped thresholds most are refused by the score
+        // threshold first (3 of 12 reach it at 0.50), so the unanswerable questions are asked once more with no threshold.
+        var (chatUnanswerableAtZero, _) = await AnswerAllAsync(bge, 0f, unanswerableOnly: true);
         var (budgets, overhead, ratios) = await MeasureBudgetsAsync(http, bge, retrieved);
 
         var latencies = new List<Latency>
@@ -266,12 +271,12 @@ public static class EvaluationRunner
         notes.Add("Latencies include HTTP and (de)serialisation of the real adapters, measured on one laptop with a shared GPU; one warm-up call each is excluded.");
         return new EvaluationResults(
             DateTime.UtcNow, GoldenCorpus.Questions().Count, GoldenCorpus.Documents().Count, bgeResult, nomicResult, bgeSmall, nomicSmall, defaultThreshold,
-            chat, chatAtDefault, budgets, latencies, overhead, ratios, version, notes);
+            chat, chatAtDefault, budgets, latencies, overhead, ratios, version, notes, chatUnanswerableAtZero);
     }
 
     // ------------------------------------------------------------------ answers
 
-    private static async Task<(List<ChatRecord> Records, List<double> ChatMs)> AnswerAllAsync(Indexed indexed, float threshold)
+    private static async Task<(List<ChatRecord> Records, List<double> ChatMs)> AnswerAllAsync(Indexed indexed, float threshold, bool unanswerableOnly = false)
     {
         var records = new List<ChatRecord>();
         var chatMs = new List<double>();
@@ -284,7 +289,7 @@ public static class EvaluationRunner
             return 0;
         });
 
-        foreach (var question in GoldenCorpus.Questions())
+        foreach (var question in GoldenCorpus.Questions().Where(q => !unanswerableOnly || !q.Answerable))
         {
             RecordingChat? recorder = null;
             var answer = await indexed.Stack.AsAsync(indexed.User, async sp =>
@@ -311,7 +316,7 @@ public static class EvaluationRunner
             records.Add(new ChatRecord(
                 question.Id, question.Language, question.Kind, question.Answerable, answer.InsufficientInformation, called, recorder.LastBlocks,
                 answer.Citations.Count, valid, nonAscii, correct, answer.InsufficientInformation || InLanguage(answer.Answer, question.Language),
-                Leaks(answer.Answer), called ? recorder.LastMs : 0, answer.Answer));
+                Leaks(answer.Answer), called ? recorder.LastMs : 0, answer.Answer, raw));
         }
 
         return (records, chatMs);

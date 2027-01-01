@@ -118,6 +118,66 @@ public sealed class OllamaHttpClient(
         }
     }
 
+    /// <summary>
+    /// Sends one request and returns the response body as a stream as soon as the headers arrive (<c>ResponseHeadersRead</c>). One try, no
+    /// retry and no own timeout: the caller's token carries the deadlines. Status mapping and the no-body-echo rule are those of
+    /// <see cref="PostAsync{TRequest,TResponse}"/>. Disposing the returned stream disposes the response and so aborts the call.
+    /// </summary>
+    /// <exception cref="DependencyUnavailableException">Unreachable, failing or the model is missing (<paramref name="unavailableCode"/>).</exception>
+    /// <exception cref="InvalidOperationException">The request was rejected (4xx).</exception>
+    public async Task<Stream> OpenStreamAsync<TRequest>(string path, TRequest body, string unavailableCode, CancellationToken ct)
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(body, Json);
+        HttpResponseMessage? response = null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(payload) };
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var status = (int)response.StatusCode;
+            if (response.IsSuccessStatusCode)
+            {
+                var content = await response.Content.ReadAsStreamAsync(ct);
+                var owned = new ResponseOwningStream(content, response);
+                response = null; // the stream owns it now
+                return owned;
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                logger.LogWarning("Ollama reported a missing model or endpoint (HTTP 404)");
+                throw new DependencyUnavailableException(unavailableCode);
+            }
+
+            if (status is < 500 and not 429 and not 408)
+            {
+                logger.LogWarning("Ollama rejected the request (HTTP {Status})", status);
+                throw new InvalidOperationException(FailureReasonCodes.AiRequestRejected);
+            }
+
+            logger.LogWarning("Ollama call failed (http_{Status}), streaming request not repeated", status);
+            throw new DependencyUnavailableException(unavailableCode);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("Ollama call failed (timeout), streaming request not repeated");
+            throw new DependencyUnavailableException(FailureReasonCodes.Timeout);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            logger.LogWarning("Ollama call failed (connection), streaming request not repeated");
+            throw new DependencyUnavailableException(unavailableCode, ex);
+        }
+        finally
+        {
+            response?.Dispose();
+        }
+    }
+
     /// <summary>Names of the models the host has pulled (<c>GET /api/tags</c>), one short attempt.</summary>
     public async Task<IReadOnlyList<string>> GetModelNamesAsync(CancellationToken ct)
     {
@@ -154,8 +214,51 @@ internal sealed record OllamaChatRequest(
     [property: JsonPropertyName("options")] OllamaChatOptions Options,
     [property: JsonPropertyName("keep_alive")] object KeepAlive);
 
-internal sealed record OllamaChatResponse([property: JsonPropertyName("message")] OllamaChatMessage? Message);
+internal sealed record OllamaChatResponse(
+    [property: JsonPropertyName("message")] OllamaChatMessage? Message,
+    [property: JsonPropertyName("done")] bool Done = false);
 
 internal sealed record OllamaTagsResponse([property: JsonPropertyName("models")] List<OllamaTagModel>? Models);
 
 internal sealed record OllamaTagModel([property: JsonPropertyName("name")] string Name);
+
+/// <summary>A response body that disposes its <see cref="HttpResponseMessage"/> with it, which closes the connection.</summary>
+internal sealed class ResponseOwningStream(Stream inner, HttpResponseMessage response) : Stream
+{
+    public override bool CanRead => inner.CanRead;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => inner.ReadAsync(buffer, cancellationToken);
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => inner.ReadAsync(buffer, offset, count, cancellationToken);
+
+    public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            inner.Dispose();
+            response.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}

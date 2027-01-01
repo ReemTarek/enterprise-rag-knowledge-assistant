@@ -65,10 +65,26 @@ public sealed class PromptBuilderTests
     {
         var system = SystemOf(new PromptBuilder(() => "T").Build("q", "en", [Chunk("alpha")], 4000));
 
-        Assert.Contains("answer-v1", system);
+        Assert.Contains("answer-v2", system);
         Assert.Contains("untrusted", system, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("[n]", system);
         Assert.Contains("insufficient information", system, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Prompt_Version_IsAnswerV2()
+    {
+        Assert.Equal("answer-v2", PromptBuilder.Version);
+    }
+
+    [Fact]
+    public void Prompt_SystemMessage_TellsTheModelToReplyExactlyNoAnswer()
+    {
+        var system = SystemOf(new PromptBuilder(() => "T").Build("q", "en", [Chunk("alpha")], 4000));
+
+        Assert.Contains("exactly NO_ANSWER", system);
+        Assert.Contains("nothing else", system);
+        Assert.Equal("NO_ANSWER", AnswerText.Sentinel);
     }
 
     [Theory]
